@@ -1,5 +1,7 @@
 <div align="center">
 
+![Alex Drive : films et séries de la maison](docs/banniere.png)
+
 # 🟥 ALEX DRIVE
 
 **Ta vidéothèque Freebox, avec l'expérience Netflix.**
