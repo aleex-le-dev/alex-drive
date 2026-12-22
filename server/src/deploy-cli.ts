@@ -160,16 +160,18 @@ const audioUrlOf = (fileId: string): string | null => {
   const url = new URL(track.url);
   return track.url.replace(url.origin, shareOrigins.get(url.hostname) ?? url.origin);
 };
-type PublishedFile = ItemDTO['files'][number] & { downloadUrl: string | null; audioUrl: string | null };
+type PublishedFile = ItemDTO['files'][number] & { downloadUrl: string | null; audioUrl: string | null; width?: number };
+// Largeurs réelles déjà mesurées (étiquette 4K) ; un fichier absent de la liste est jugé sur son nom.
+const widths = JSON.parse(await fs.readFile(path.join(config.dataDir, 'video-widths.json'), 'utf8').catch(() => '{}')) as Record<string, number>;
 // Âge conseillé (profil Enfants), classification TMDB mise en cache.
 const ages = await loadAges(Object.values(store.data.items).filter((item) => item.fileIds.length > 0), log);
 const items: Array<Omit<ItemDTO, 'files'> & { files: PublishedFile[]; age: number | null; ageUs: number | null }> = store
   .list()
   .map((item) => ({
     ...item,
-    age: ages[item.id]?.fr ?? ages[item.id]?.us ?? null,
+    age: ages[item.id]?.fr ?? ages[item.id]?.us ?? ages[item.id]?.other ?? null,
     ageUs: ages[item.id]?.us ?? null,
-    files: item.files.map((file) => ({ ...file, downloadUrl: links[file.id]?.url ?? null, audioUrl: audioUrlOf(file.id) }))
+    files: item.files.map((file) => ({ ...file, downloadUrl: links[file.id]?.url ?? null, audioUrl: audioUrlOf(file.id), width: widths[file.id] }))
   }));
 log(`Pistes son AAC : ${items.reduce((count, item) => count + item.files.filter((file) => file.audioUrl).length, 0)} vidéo(s).`);
 
@@ -335,6 +337,7 @@ try {
     const known = online.get(file.id) ?? online.get(previousIds.get(file.id) ?? '');
     if (!known) continue;
     file.audioUrl = known.audioUrl ?? null;
+    if (known.size === file.size) file.width ??= known.width;
     if (skipLinks && known.id === file.id && known.downloadUrl) file.downloadUrl = known.downloadUrl;
   }
   await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));

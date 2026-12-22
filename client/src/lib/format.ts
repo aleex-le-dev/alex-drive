@@ -47,9 +47,11 @@ export function itemMeta(item: MediaItem): string {
   return formatRuntime(item.runtime);
 }
 
-/** 4K d'après le nom des fichiers sur la Freebox : « 4k » (dont 4KLight) ou « 2160p ». */
+/** 4K d'après la largeur réelle de l'image si elle est connue, sinon le nom du fichier : « 4k » (dont 4KLight) ou « 2160p ». */
+const UHD_MIN_WIDTH = 3000;
 const UHD_PATTERN = /(^|[^a-z0-9])(4k|2160p)/i;
-export const isUhd = (item: MediaItem): boolean => item.files.some((file) => UHD_PATTERN.test(file.name));
+export const isUhd = (item: MediaItem): boolean =>
+  item.files.some((file) => (file.width ? file.width >= UHD_MIN_WIDTH : UHD_PATTERN.test(file.name)));
 
 export const formatRating =(rating: number): string => (rating > 0 ? rating.toFixed(1) : '');
 

@@ -40,6 +40,8 @@ export interface MediaFileDTO {
   downloadUrl?: string | null;
   /** Piste son AAC séparée (vidéo en Dolby, illisible par le navigateur) — vitrine uniquement. */
   audioUrl?: string | null;
+  /** Largeur réelle de l'image en pixels, si elle a été mesurée (étiquette 4K). */
+  width?: number;
 }
 
 export interface MediaItem {

@@ -633,10 +633,13 @@ function apc_french_age(string $label): ?int
   return $digits === '' ? null : (int)$digits;
 }
 
-/** [âge français, âge américain converti] — sert au profil Enfants ; null = inconnu. */
+/** Pays consultés quand ni la France ni les États-Unis n'ont classé le titre. */
+const APC_OTHER_COUNTRIES = ['DE', 'ES', 'GB', 'NL', 'CH', 'SE'];
+
+/** [âge conseillé (France, sinon États-Unis, sinon pays voisins), âge américain converti] — sert au profil Enfants ; null = inconnu. */
 function apc_ages(array $cfg, string $type, int $tmdbId): array
 {
-  $labels = ['FR' => [], 'US' => []];
+  $labels = array_fill_keys(array_merge(['FR', 'US'], APC_OTHER_COUNTRIES), []);
   $data = apc_tmdb($cfg, $type === 'movie' ? "/movie/$tmdbId/release_dates" : "/tv/$tmdbId/content_ratings");
   foreach ($data['results'] ?? [] as $entry) {
     $country = $entry['iso_3166_1'] ?? '';
@@ -644,9 +647,14 @@ function apc_ages(array $cfg, string $type, int $tmdbId): array
     $labels[$country] = $type === 'movie' ? array_column($entry['release_dates'] ?? [], 'certification') : [(string)($entry['rating'] ?? '')];
   }
   $keep = function ($age) { return $age !== null; };
-  $fr = array_filter(array_map('apc_french_age', $labels['FR']), $keep);
+  $strictest = function (array $list) use ($keep) {
+    $known = array_filter(array_map('apc_french_age', $list), $keep);
+    return $known ? max($known) : null;
+  };
   $us = array_filter(array_map(function ($label) { return APC_US_AGES[$label] ?? null; }, $labels['US']), $keep);
-  return [$fr ? max($fr) : null, $us ? max($us) : null];
+  $us = $us ? max($us) : null;
+  $others = array_merge(...array_map(function ($country) use ($labels) { return $labels[$country]; }, APC_OTHER_COUNTRIES));
+  return [$strictest($labels['FR']) ?? $us ?? $strictest($others), $us];
 }
 
 function apc_new_item(array $cfg, string $itemId, array $parsed, ?int $tmdbId): stdClass
@@ -680,7 +688,7 @@ function apc_new_item(array $cfg, string $itemId, array $parsed, ?int $tmdbId): 
     ]);
   }
   return (object)($item + ['seasons' => new stdClass(), 'addedAt' => '', 'categories' => [], 'collections' => [],
-    'age' => $ages[0] ?? $ages[1], 'ageUs' => $ages[1], 'files' => []]);
+    'age' => $ages[0], 'ageUs' => $ages[1], 'files' => []]);
 }
 
 function apc_season(array $cfg, stdClass $item, int $season): stdClass
@@ -941,6 +949,7 @@ function apc_finish(stdClass $catalog, array $state): void
         foreach ($moved as $from => $to) if ($to === $file->id) $moved[$from] = $target->id;
         $moved[$file->id] = $target->id;
         $target->audioUrl = $file->audioUrl ?? null;
+        if (isset($file->width) && $file->size === $target->size) $target->width = $file->width;
         unset($fresh[$index]);
         break;
       }
