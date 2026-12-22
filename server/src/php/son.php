@@ -294,10 +294,10 @@ function as_mark(string $id, string $result): void
   if ($result !== 'retry') as_forget($id);
 }
 
-/** Vidéos sans piste son, les plus récentes d'abord. .ap-son-known.json : déjà jugées par le PC (son lisible ou impossible). */
+/** Vidéos sans piste son, les plus récentes d'abord. .ap-son-known.json : déjà jugées, id → native (lisible tel quel) ou failed. */
 function as_pending(): array
 {
-  $known = array_flip(apc_read_json('.ap-son-known.json', []));
+  $known = apc_read_json('.ap-son-known.json', []);
   $seen = apc_read_json('.ap-son.json', []);
   $out = [];
   foreach (apc_catalog()->items as $item) {
@@ -309,6 +309,30 @@ function as_pending(): array
     }
   }
   return $out;
+}
+
+/** Résumé affiché dans Paramètres : file d'attente, sons ajoutés, derniers films, sons impossibles. */
+function as_summary(array $pending): array
+{
+  $known = apc_read_json('.ap-son-known.json', []);
+  $seen = apc_read_json('.ap-son.json', []);
+  $names = $sounds = $added = $failed = [];
+  foreach (apc_catalog()->items as $item) {
+    foreach ($item->files as $file) {
+      $episode = isset($file->season, $file->episode) ? sprintf(' S%02dE%02d', $file->season, $file->episode) : '';
+      $names[$file->id] = $item->title . $episode;
+      $added[$file->id] = (string)$file->addedAt;
+      if (strpos((string)($file->audioUrl ?? ''), '/son/') === 0) $sounds[$file->id] = (int)@filemtime(__DIR__ . $file->audioUrl);
+      $result = $seen[$file->id]['result'] ?? $known[$file->id] ?? '';
+      if (empty($file->audioUrl) && !isset($pending[$file->id]) && in_array($result, ['unsupported', 'retry', 'failed'], true)) $failed[$file->id] = true;
+    }
+  }
+  arsort($sounds);
+  arsort($added);
+  $list = function (array $ids, int $max) use ($names): array {
+    return array_map(function ($id) use ($names) { return $names[$id]; }, array_slice(array_map('strval', array_keys($ids)), 0, $max));
+  };
+  return ['queue' => $list($pending, 50), 'sounds' => $list($sounds, 5), 'soundCount' => count($sounds), 'added' => $list($added, 5), 'failed' => $list($failed, 50)];
 }
 
 function as_job(array $job, string $who): array
@@ -436,7 +460,7 @@ function as_handle(string $method, array $query): ?array
   $id = (string)($body['id'] ?? '');
   if ($method === 'GET' && $id === '') {
     $first = reset($pending);
-    return ['pending' => count($pending), 'next' => $first ? ['id' => $first['id'], 'title' => $first['title']] : null];
+    return ['pending' => count($pending), 'next' => $first ? ['id' => $first['id'], 'title' => $first['title']] : null] + as_summary($pending);
   }
   if (!preg_match('/^[a-f0-9]{16}$/', $id) || !isset($pending[$id])) throw new RuntimeException('Vidéo inconnue ou déjà traitée');
   if ($method === 'GET') {

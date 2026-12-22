@@ -10,7 +10,17 @@ const AAC_FRAME = 1024;
 const PRIMING_FRAMES = 1; // retard propre au codeur AAC, retiré pour rester calé sur l'image
 const UPLOAD_BYTES = 4_000_000;
 
+/** Résumé donné par l'hébergeur (as_summary dans son.php). */
+export interface SoundSummary {
+  queue: string[];
+  sounds: string[];
+  soundCount: number;
+  added: string[];
+  failed: string[];
+}
+
 interface SoundStore {
+  summary: SoundSummary | null;
   pending: number;
   title: string | null;
   step: string | null;
@@ -29,7 +39,7 @@ interface Progress {
   skips: number[];
 }
 
-let store: SoundStore = { pending: 0, title: null, step: null, error: null };
+let store: SoundStore = { summary: null, pending: 0, title: null, step: null, error: null };
 const listeners = new Set<() => void>();
 /** Identifiant de l'appareil, conservé : une page rechargée reprend sa propre conversion. */
 const who = ((): string => {
@@ -170,7 +180,7 @@ async function convert(id: string): Promise<void> {
   }
 }
 
-interface Pending {
+interface Pending extends SoundSummary {
   pending: number;
   next: { id: string; title: string } | null;
 }
@@ -179,7 +189,7 @@ export async function loadPendingSounds(): Promise<Pending | null> {
   const state = await call('')
     .then((response) => response.json() as Promise<Pending>)
     .catch(() => null);
-  if (state) update({ pending: state.pending });
+  if (state) update({ pending: state.pending, summary: state.queue ? state : null });
   return state;
 }
 
@@ -199,6 +209,7 @@ export async function runSoundSync(): Promise<void> {
   } finally {
     running = false;
     update({ step: null, title: null });
+    void loadPendingSounds();
     void lock?.release();
   }
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
+import { CheckCircle2, ChevronRight, CircleAlert, LoaderCircle, RefreshCw } from 'lucide-react';
 import { autoSound, loadPendingSounds, runSoundSync, useSoundSync } from '../lib/soundSync';
 import { loadCloud, runCloudSync, useCloudSync } from '../lib/librarySync';
 
@@ -13,6 +13,28 @@ function ago(iso: string): string {
 
 const plural = (count: number, word: string): string => `${count} ${word}${count > 1 ? 's' : ''}`;
 
+function Names({ label, count, names, open = false }: { label: string; count?: number; names: string[]; open?: boolean }) {
+  if (names.length === 0) return null;
+  const hidden = (count ?? names.length) - names.length;
+  return (
+    <details open={open} className="group border-t border-white/10 py-3 text-sm">
+      <summary className="flex cursor-pointer list-none items-center gap-2 font-semibold text-white [&::-webkit-details-marker]:hidden">
+        <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400 transition-transform group-open:rotate-90" />
+        <span className="flex-1">{label}</span>
+        {count !== undefined && <span className="tabular-nums text-neutral-300">{count}</span>}
+      </summary>
+      <ul className="mt-2 space-y-1 pl-6 text-neutral-300">
+        {names.map((name, index) => (
+          <li key={`${index}-${name}`} className="truncate">
+            {name}
+          </li>
+        ))}
+        {hidden > 0 && <li className="text-neutral-400">et {hidden} de plus</li>}
+      </ul>
+    </details>
+  );
+}
+
 /** Paramètres › Bibliothèque : la synchro est automatique (librarySync.ts), la carte montre l'état et permet de la forcer. */
 export function SyncSection() {
   const { cloud, busy, finishedHere, error } = useCloudSync();
@@ -23,7 +45,10 @@ export function SyncSection() {
   useEffect(() => {
     void loadCloud().finally(() => setLoaded(true));
     void loadPendingSounds();
-    const clock = window.setInterval(() => setTick((value) => value + 1), 30000);
+    const clock = window.setInterval(() => {
+      setTick((value) => value + 1);
+      void loadPendingSounds();
+    }, 30000);
     return () => window.clearInterval(clock);
   }, []);
 
@@ -93,6 +118,15 @@ export function SyncSection() {
         </div>
       )}
       {sound.error && <p className="mt-2 text-sm text-amber-400">Son : {sound.error}</p>}
+
+      {sound.summary && (
+        <div className="mt-4">
+          <Names label="En attente de son" count={sound.pending} names={sound.summary.queue} open />
+          <Names label="Sons ajoutés par le site" count={sound.summary.soundCount} names={sound.summary.sounds} />
+          <Names label="Derniers films et épisodes ajoutés" names={sound.summary.added} />
+          <Names label="Son impossible à convertir" count={sound.summary.failed.length} names={sound.summary.failed} />
+        </div>
+      )}
     </section>
   );
 }

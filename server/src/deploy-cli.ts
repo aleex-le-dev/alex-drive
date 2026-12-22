@@ -231,8 +231,8 @@ async function prepareCloudSync(): Promise<boolean> {
   await fs.copyFile(new URL('./php/cloud.php', import.meta.url), path.join(stageDir, 'ap-cloud-lib.php'));
   await fs.copyFile(new URL('./php/son.php', import.meta.url), path.join(stageDir, 'ap-son.php'));
   // Son déjà jugé lisible tel quel (ou vidéo abîmée) : inutile de réexaminer ces vidéos en ligne.
-  const known = Object.entries(audioTracks).filter(([, track]) => track.status !== 'done').map(([id]) => id);
-  await fs.writeFile(path.join(stageDir, '.ap-son-known.json'), JSON.stringify(known));
+  const known = Object.entries(audioTracks).filter(([, track]) => track.status !== 'done').map(([id, track]) => [id, track.status]);
+  await fs.writeFile(path.join(stageDir, '.ap-son-known.json'), JSON.stringify(Object.fromEntries(known)));
   return true;
 }
 const cloudFiles = ['.ap-lookups.json', '.ap-son-known.json', 'ap-son.php', 'ap-cloud-lib.php', 'ap-cloud.php'];
