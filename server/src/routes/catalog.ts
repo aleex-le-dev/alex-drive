@@ -1,5 +1,4 @@
 import type { FastifyInstance } from 'fastify';
-import { transcodeAvailable } from '../lib/ffmpeg.js';
 import { readPeople } from '../lib/people.js';
 import type { Scanner } from '../lib/scanner.js';
 import type { CatalogStore } from '../lib/store.js';
@@ -22,8 +21,7 @@ export function catalogRoutes(app: FastifyInstance, { store, scanner }: Deps): v
       genres,
       keywords,
       scan: scanner.getStatus(),
-      tmdbEnabled: tmdbEnabled(),
-      transcodeAvailable: transcodeAvailable()
+      tmdbEnabled: tmdbEnabled()
     };
   });
 

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Profile } from './types';
 import { api, UNAUTHORIZED_EVENT } from './lib/api';
+import { autoSync } from './lib/librarySync';
+import { autoSound } from './lib/soundSync';
 import { activateProfile, flushProgress, loadProfiles, readSelectedProfile, saveProfiles, writeSelectedProfile } from './lib/profiles';
 import { Login } from './pages/Login';
 import { Browse } from './pages/Browse';
@@ -41,6 +43,11 @@ export default function App() {
       window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
     };
   }, []);
+
+  // Nouveautés de la Freebox puis sons manquants, en fond, sans rien bloquer.
+  useEffect(() => {
+    if (__VITRINE__ && auth === 'in') void autoSync().then(autoSound);
+  }, [auth]);
 
   const current = profiles?.find((profile) => profile.id === profileId) ?? null;
 

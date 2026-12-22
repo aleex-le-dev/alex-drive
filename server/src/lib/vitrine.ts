@@ -112,7 +112,7 @@ DirectoryIndex gate.php
   RewriteRule ^gate\.php$ - [L]
   RewriteRule ^ gate.php [L,QSA]
 </IfModule>
-<FilesMatch "^(ap-config\.php|ap-cloud\.php|ap-cloud-lib\.php|\.ap-.*)$">
+<FilesMatch "^(ap-config\.php|ap-cloud\.php|ap-cloud-lib\.php|ap-son\.php|\.ap-.*)$">
   Require all denied
 </FilesMatch>
 `;
@@ -478,33 +478,6 @@ if (strpos($path, '/__api/') === 0) {
     echo json_encode(ap_state_read(), JSON_UNESCAPED_UNICODE);
     exit;
   }
-  // Synchronisation demandée depuis Paramètres : le PC (npm run sync-agent) la récupère et lance le deploy.
-  if ($path === '/__api/sync') {
-    $syncFile = __DIR__ . '/.ap-sync.json';
-    if ($method === 'GET') {
-      echo is_file($syncFile) ? (string)file_get_contents($syncFile) : '{"requestedAt":null}';
-      exit;
-    }
-    $body = json_decode((string)file_get_contents('php://input'), true);
-    $action = is_array($body) ? (string)($body['action'] ?? '') : '';
-    if ($method === 'POST' && ($action === 'request' || $action === 'check')) {
-      $current = is_file($syncFile) ? json_decode((string)file_get_contents($syncFile), true) : null;
-      // Une synchro demandée l'emporte sur une simple vérification.
-      if (!is_array($current) || empty($current['requestedAt']) || ($action === 'request' && ($current['kind'] ?? 'sync') === 'check')) {
-        @file_put_contents($syncFile, json_encode(['requestedAt' => gmdate('c'), 'kind' => $action === 'check' ? 'check' : 'sync']), LOCK_EX);
-      }
-      echo '{"ok":true}';
-      exit;
-    }
-    if ($method === 'POST' && $action === 'clear') {
-      @unlink($syncFile);
-      echo '{"ok":true}';
-      exit;
-    }
-    http_response_code(400);
-    echo '{"error":"Action inconnue"}';
-    exit;
-  }
   // Synchro directe par l'hébergeur, PC éteint (server/src/php/cloud.php, option SYNC_HEBERGEUR).
   if ($path === '/__api/cloud') {
     if (!is_file(__DIR__ . '/ap-cloud.php') || !is_file(__DIR__ . '/ap-cloud-lib.php')) {
@@ -524,6 +497,23 @@ if (strpos($path, '/__api/') === 0) {
     require __DIR__ . '/ap-cloud-lib.php';
     try {
       echo json_encode(apc_handle($action), JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $error) {
+      http_response_code(502);
+      echo json_encode(['error' => $error->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+  }
+  // Son des nouveaux films, converti par un navigateur ouvert sur le site (server/src/php/son.php).
+  if ($path === '/__api/son') {
+    if (!is_file(__DIR__ . '/ap-son.php') || !is_file(__DIR__ . '/ap-cloud-lib.php')) {
+      echo '{"pending":0,"next":null}';
+      exit;
+    }
+    require __DIR__ . '/ap-cloud-lib.php';
+    require __DIR__ . '/ap-son.php';
+    try {
+      $result = as_handle($method, $_GET);
+      if ($result !== null) echo json_encode($result, JSON_UNESCAPED_UNICODE);
     } catch (Throwable $error) {
       http_response_code(502);
       echo json_encode(['error' => $error->getMessage()], JSON_UNESCAPED_UNICODE);
@@ -723,11 +713,31 @@ $types = [
   'webp' => 'image/webp',
   'ico' => 'image/x-icon',
   'woff2' => 'font/woff2',
+  'm4a' => 'audio/mp4',
+  'wasm' => 'application/wasm',
 ];
 $ext = strtolower(pathinfo($target, PATHINFO_EXTENSION));
 header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
-header('Content-Length: ' . (string)filesize($target));
-if ($ext === 'html' || $ext === 'webmanifest' || basename($target) === 'catalog.json' || basename($target) === 'audio-status.json' || basename($target) === 'sync-status.json') {
+$size = (int)filesize($target);
+$start = 0;
+$end = $size - 1;
+// Lecture par morceaux : indispensable pour avancer dans une piste son.
+if ($ext === 'm4a') {
+  header('Accept-Ranges: bytes');
+  if (preg_match('/^bytes=(\d*)-(\d*)$/', (string)($_SERVER['HTTP_RANGE'] ?? ''), $match) === 1 && $match[1] . $match[2] !== '') {
+    $start = $match[1] === '' ? max(0, $size - (int)$match[2]) : (int)$match[1];
+    if ($match[1] !== '' && $match[2] !== '') $end = min($end, (int)$match[2]);
+    if ($start > $end) {
+      http_response_code(416);
+      header('Content-Range: bytes */' . $size);
+      exit;
+    }
+    http_response_code(206);
+    header("Content-Range: bytes $start-$end/$size");
+  }
+}
+header('Content-Length: ' . (string)($end - $start + 1));
+if ($ext === 'html' || $ext === 'webmanifest' || basename($target) === 'catalog.json') {
   header('Cache-Control: private, no-cache');
 } elseif ($fallback) {
   header('Cache-Control: private, max-age=3600');
@@ -737,5 +747,17 @@ if ($ext === 'html' || $ext === 'webmanifest' || basename($target) === 'catalog.
   header('Cache-Control: private, max-age=2592000');
 }
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') exit;
-readfile($target);
+if ($ext !== 'm4a') {
+  readfile($target);
+  exit;
+}
+@set_time_limit(0);
+while (ob_get_level() > 0) ob_end_clean();
+$handle = fopen($target, 'rb');
+fseek($handle, $start);
+for ($left = $end - $start + 1; $left > 0 && !feof($handle) && !connection_aborted(); $left -= strlen($chunk)) {
+  echo $chunk = (string)fread($handle, min(262144, $left));
+  flush();
+}
+fclose($handle);
 `;

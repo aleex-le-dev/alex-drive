@@ -115,19 +115,6 @@ export interface CatalogResponse {
   keywords: Facet[];
   scan: ScanStatus;
   tmdbEnabled: boolean;
-  transcodeAvailable: boolean;
-}
-
-export interface StreamInfo {
-  duration: number | null;
-  videoCodec: string | null;
-  audioCodec: string | null;
-  width: number | null;
-  height: number | null;
-  audioLanguages: string[];
-  needsTranscode: boolean;
-  transcodeAvailable: boolean;
-  reason: string;
 }
 
 export interface RowFilter {

@@ -14,8 +14,9 @@ import {
   Volume2,
   VolumeX
 } from 'lucide-react';
-import type { MediaItem, StreamInfo } from '../types';
-import { api, artUrl, audioTrackUrl, streamUrl, transcodeUrl } from '../lib/api';
+import type { MediaItem } from '../types';
+import { holdSound } from '../lib/soundSync';
+import { artUrl, audioTrackUrl, streamUrl } from '../lib/api';
 import { lockScroll } from '../lib/scrollLock';
 import { hasNoAudio, openInVlc, supportsDolby, vlcHint } from '../lib/externalPlayer';
 import { episodeLabel, formatClock } from '../lib/format';
@@ -31,27 +32,6 @@ interface Props {
   onPlayItem?: (item: MediaItem) => void;
 }
 
-type Mode = 'direct' | 'transcode';
-
-const EMPTY_INFO: StreamInfo = {
-  duration: null,
-  videoCodec: null,
-  audioCodec: null,
-  width: null,
-  height: null,
-  audioLanguages: [],
-  needsTranscode: false,
-  transcodeAvailable: false,
-  reason: ''
-};
-
-function isBuffered(video: HTMLVideoElement, time: number): boolean {
-  for (let i = 0; i < video.buffered.length; i++) {
-    if (time >= video.buffered.start(i) && time <= video.buffered.end(i)) return true;
-  }
-  return false;
-}
-
 export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayItem }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -59,14 +39,10 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
   const hideTimer = useRef(0);
   const lastSave = useRef(0);
   const pendingSeek = useRef<number | null>(null);
-  const modeRef = useRef<Mode | null>(null);
-  const offsetRef = useRef(0);
   const timeRef = useRef(0);
   const durationRef = useRef(0);
   const fileIdRef = useRef(fileId);
 
-  const [info, setInfo] = useState<StreamInfo | null>(null);
-  const [mode, setMode] = useState<Mode | null>(null);
   const [src, setSrc] = useState('');
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -89,6 +65,8 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
   const [listOpen, setListOpen] = useState(false);
   const [listSeason, setListSeason] = useState<number | null>(null);
 
+  useEffect(() => holdSound(), []);
+
   const index = item.files.findIndex((file) => file.id === fileId);
   const file = index >= 0 ? item.files[index] : item.files[0];
   /** Son séparé (AAC) : la vidéo est jouée en muet et cette piste suit sa position. */
@@ -97,7 +75,7 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
   const [nativeDolby] = useState(supportsDolby);
   /** L'appareil se dit compatible Dolby mais ne sort aucun son : on bascule sur la piste AAC à la demande. */
   const [forceAac, setForceAac] = useState(false);
-  const aacUrl = mode === 'direct' ? audioTrackUrl(fileId) : null;
+  const aacUrl = src ? audioTrackUrl(fileId) : null;
   const sideAudio = aacUrl && (!nativeDolby || forceAac) ? aacUrl : null;
   const nextFile = item.type === 'tv' && index >= 0 ? (item.files[index + 1] ?? null) : null;
   const episodeMeta =
@@ -116,15 +94,12 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     [item.id]
   );
 
-  const startDirect = useCallback((at: number) => {
-    modeRef.current = 'direct';
-    offsetRef.current = 0;
+  const start = useCallback((at: number) => {
     pendingSeek.current = at > 0 ? at : null;
-    setMode('direct');
     const url = streamUrl(fileIdRef.current);
     if (!url) {
       setWaiting(false);
-      setError('Aucun lien Freebox pour ce fichier : relancez « npm run deploy » à la maison.');
+      setError('Aucun lien Freebox pour ce fichier : lancez la synchro depuis les Paramètres.');
       return;
     }
     setError(null);
@@ -132,29 +107,14 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     setSrc(url);
   }, []);
 
-  const startTranscode = useCallback((at: number) => {
-    modeRef.current = 'transcode';
-    offsetRef.current = at;
-    timeRef.current = at;
-    pendingSeek.current = null;
-    setMode('transcode');
-    setError(null);
-    setWaiting(true);
-    setTime(at);
-    setSrc(transcodeUrl(fileIdRef.current, at));
-  }, []);
-
   useEffect(() => {
-    let cancelled = false;
     fileIdRef.current = fileId;
     timeRef.current = 0;
     durationRef.current = 0;
-    setInfo(null);
     setNoAudio(false);
     setForceAac(false);
     setCreditsMode(false);
     audioCheck.current = { start: null, done: false };
-    setMode(null);
     setSrc('');
     setError(null);
     setWaiting(true);
@@ -165,25 +125,10 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     const saved = getProgressMap()[fileId];
     const startAt = saved && saved.duration > 0 && saved.position > 15 && saved.position / saved.duration < 0.95 ? saved.position : 0;
 
-    api
-      .streamInfo(fileId)
-      .catch(() => EMPTY_INFO)
-      .then((result) => {
-        if (cancelled) return;
-        setInfo(result);
-        if (result.duration) {
-          durationRef.current = result.duration;
-          setDuration(result.duration);
-        }
-        if (result.needsTranscode && result.transcodeAvailable) startTranscode(startAt);
-        else startDirect(startAt);
-      });
+    start(startAt);
 
-    return () => {
-      cancelled = true;
-      persist(true);
-    };
-  }, [fileId, persist, startDirect, startTranscode]);
+    return () => persist(true);
+  }, [fileId, persist, start]);
 
   const poke = useCallback(() => {
     setUiVisible(true);
@@ -216,18 +161,11 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     (target: number) => {
       const total = durationRef.current;
       const clamped = Math.max(0, total > 0 ? Math.min(target, total - 1) : target);
-      const video = videoRef.current;
-      if (modeRef.current === 'transcode') {
-        const local = clamped - offsetRef.current;
-        if (video && local >= 0 && isBuffered(video, local)) video.currentTime = local;
-        else startTranscode(clamped);
-      } else if (video) {
-        video.currentTime = clamped;
-      }
+      if (videoRef.current) videoRef.current.currentTime = clamped;
       timeRef.current = clamped;
       setTime(clamped);
     },
-    [startTranscode]
+    []
   );
 
   const togglePlay = useCallback(() => {
@@ -330,20 +268,14 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     if (!video) return;
     video.volume = volume;
     video.muted = muted || Boolean(sideAudio);
-    if (modeRef.current === 'direct') {
-      if (Number.isFinite(video.duration) && video.duration > 0) {
-        durationRef.current = video.duration;
-        setDuration(video.duration);
-      }
-      if (video.videoWidth === 0 && video.videoHeight === 0 && info?.transcodeAvailable) {
-        startTranscode(pendingSeek.current ?? 0);
-        return;
-      }
-      if (pendingSeek.current !== null) {
-        video.currentTime = pendingSeek.current;
-        timeRef.current = pendingSeek.current;
-        pendingSeek.current = null;
-      }
+    if (Number.isFinite(video.duration) && video.duration > 0) {
+      durationRef.current = video.duration;
+      setDuration(video.duration);
+    }
+    if (pendingSeek.current !== null) {
+      video.currentTime = pendingSeek.current;
+      timeRef.current = pendingSeek.current;
+      pendingSeek.current = null;
     }
     void video.play().catch(() => setPlaying(false));
   };
@@ -351,11 +283,10 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
   const onTimeUpdate = (): void => {
     const video = videoRef.current;
     if (!video) return;
-    const absolute = (modeRef.current === 'transcode' ? offsetRef.current : 0) + video.currentTime;
-    timeRef.current = absolute;
-    if (!dragging) setTime(absolute);
+    timeRef.current = video.currentTime;
+    if (!dragging) setTime(video.currentTime);
     const check = audioCheck.current;
-    if (!check.done && modeRef.current === 'direct' && !video.paused) {
+    if (!check.done && !video.paused) {
       if (check.start === null) check.start = video.currentTime;
       else if (video.currentTime - check.start > 2.5) {
         check.done = true;
@@ -373,34 +304,14 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
   const onProgress = (): void => {
     const video = videoRef.current;
     if (!video || video.buffered.length === 0) return;
-    const offset = modeRef.current === 'transcode' ? offsetRef.current : 0;
-    setBuffered(offset + video.buffered.end(video.buffered.length - 1));
+    setBuffered(video.buffered.end(video.buffered.length - 1));
   };
 
   const onError = (): void => {
     if (!src) return;
-    if (modeRef.current === 'direct' && info?.transcodeAvailable) {
-      startTranscode(timeRef.current);
-      return;
-    }
     setWaiting(false);
-    if (__VITRINE__ && modeRef.current === 'direct') {
-      // Le PC signale toutes les 5 min si le disque de la Freebox est lisible : message précis s'il est débranché.
-      void fetch(`/sync-status.json?t=${Date.now()}`, { cache: 'no-store', credentials: 'include' })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((sync: { disk?: { state: string; checkedAt: string } } | null) => {
-          if (sync?.disk?.state === 'absent' && Date.now() - new Date(sync.disk.checkedAt).getTime() < 15 * 60_000) {
-            setError('Le disque dur de la Freebox est débranché ou éteint. Rebranchez-le, puis relancez la lecture.');
-          }
-        })
-        .catch(() => undefined);
-    }
     setError(
-      modeRef.current === 'transcode'
-        ? 'Le transcodage FFmpeg a échoué pour ce fichier.'
-        : __VITRINE__
-          ? 'Lecture impossible : le disque de la Freebox est peut-être déconnecté, ou ce format n’est pas lisible dans le navigateur. Réessayez plus tard ou utilisez « Télécharger ».'
-          : 'Format non lisible par le navigateur. Installez FFmpeg et activez ENABLE_TRANSCODE côté serveur.'
+      'Lecture impossible : le disque de la Freebox est peut-être déconnecté, ou ce format n’est pas lisible dans le navigateur. Réessayez plus tard ou utilisez « Télécharger ».'
     );
   };
 
@@ -576,11 +487,10 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
         <div className="absolute inset-0 grid place-items-center bg-black/80 p-6">
           <div className="max-w-md text-center">
             <p className="text-lg text-white">{error}</p>
-            {info?.reason && <p className="mt-2 text-sm text-neutral-400">{info.reason}</p>}
             <div className="mt-6 flex justify-center gap-3">
               <button
                 type="button"
-                onClick={() => (mode === 'transcode' ? startTranscode(timeRef.current) : startDirect(timeRef.current))}
+                onClick={() => start(timeRef.current)}
                 className="rounded bg-white px-5 py-2 font-semibold text-black hover:bg-white/80"
               >
                 Réessayer
@@ -604,9 +514,6 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
             <p className="truncate font-display text-2xl leading-none text-white md:text-3xl">{item.title}</p>
             {subtitle && <p className="truncate text-sm text-neutral-300">{subtitle}</p>}
           </div>
-          {mode === 'transcode' && info?.reason && (
-            <span className="ml-auto hidden rounded bg-white/10 px-2 py-1 text-xs text-neutral-300 md:block">FFmpeg · {info.reason}</span>
-          )}
         </div>
 
         <div className="pointer-events-auto absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 via-black/50 to-transparent px-[max(1rem,env(safe-area-inset-left))] pb-[max(1rem,env(safe-area-inset-bottom))] pt-20 md:px-8">
@@ -673,18 +580,6 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
             </span>
 
             <div className="ml-auto flex items-center gap-2 md:gap-4">
-              {info?.transcodeAvailable && (
-                <button
-                  type="button"
-                  onClick={() => (mode === 'transcode' ? startDirect(timeRef.current) : startTranscode(timeRef.current))}
-                  title="Basculer entre lecture directe et transcodage FFmpeg (son AC3/DTS, HEVC…)"
-                  className={`hidden rounded border px-2 py-1 text-xs font-semibold transition md:inline-block ${
-                    mode === 'transcode' ? 'border-ap-red bg-ap-red/20 text-white' : 'border-white/40 text-neutral-200 hover:border-white'
-                  }`}
-                >
-                  {mode === 'transcode' ? 'FFmpeg' : 'Direct'}
-                </button>
-              )}
               {(item.type === 'tv' ? item.files.length > 1 : saga.length > 1) && (
                 <button
                   type="button"

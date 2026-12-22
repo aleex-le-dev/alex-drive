@@ -24,10 +24,10 @@
 - **Fiches complètes** : affiches HD (WebP), synopsis, casting cliquable, bandes-annonces sans interface YouTube, épisodes par saison
 - **Recherche instantanée**, Ma liste, reprise de lecture (retirable), « Les mieux notés »
 - **Lecteur** : épisode suivant avec décompte, panneau Épisodes / Saga, plein écran paysage sur mobile
-- **Son partout** : les pistes Dolby (AC3 / E-AC3) sont converties en AAC stéréo pour le navigateur ; VLC reste proposé pour le Dolby 5.1
+- **Son partout** : les pistes Dolby (AC3 / E-AC3) sont converties en AAC stéréo par le site lui-même ; VLC reste proposé pour le Dolby 5.1
 - **Mobile** : barre d'onglets en bas, aperçu complet à glisser (lecture, bande-annonce, épisodes, saga)
 - **Lecture et téléchargement** servis directement par la Freebox, PC éteint
-- **Synchro depuis le site** : « Vérifier les nouveautés » et « Synchroniser » dans les Paramètres (PC allumé)
+- **Synchro et son depuis le site** : automatiques à l'ouverture, ou bouton dans les Paramètres (sans PC)
 
 ## ✦ Comment ça marche
 
@@ -57,19 +57,15 @@ Double-cliquer sur **`deploy.bat`** : scan du disque, pochettes TMDB, liens Free
 | `deploy.bat` | Scan + liens + mise en ligne |
 | `.\deploy.ps1 -SansScan` | Mise en ligne du catalogue actuel |
 | `.\deploy.ps1 -SiteSeul` | Interface + catalogue, sans scan |
-| `.\deploy.ps1 -SansAudio` | Tout, sauf la conversion du son |
-| `npm run audio --prefix server` | Conversion AAC seule (FFmpeg requis), suivie dans Paramètres |
 
-## ✦ Synchro depuis le site
+## ✦ Synchro et son, depuis le site
 
-Double-cliquer une fois sur **`installer-synchro.bat`** : l'agent (`server/src/sync-agent.ts`) démarre sans fenêtre à chaque ouverture de session Windows et exécute les demandes faites depuis la page Paramètres. Pour le retirer : supprimer « AlexFlix Sync.vbs » dans `shell:startup`.
-
-### Sans PC : la synchro directe
-
-Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, les mêmes boutons fonctionnent PC éteint : l'hébergeur interroge la Freebox à distance, reconnaît les nouveaux films via TMDB et met le catalogue à jour. PC allumé, c'est toujours l'agent qui travaille.
+Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, le site se met à jour sans le PC : à l'ouverture (une fois par heure au plus) ou depuis Paramètres, l'hébergeur interroge la Freebox à distance, reconnaît les nouveaux films via TMDB et met le catalogue à jour.
 
 - Il faut l'accès distant HTTPS de Freebox OS et un domaine avec certificat valide (déjà nécessaires pour la lecture).
-- Le son Dolby est converti au prochain allumage du PC, où une synchro complète se lance toute seule.
+- Son Dolby ou DTS (MKV, MP4) : l'hébergeur extrait la piste (`server/src/php/son.php`), l'appareil qui a le site ouvert la convertit en AAC (`client/src/lib/soundSync.ts`) et la renvoie dans `/son/`. Automatique en Wi-Fi ; en 4G et sur iPhone, bouton « Convertir » dans Paramètres.
+- Les liens de partage Freebox sont renouvelés pendant la synchro, 30 jours avant leur expiration. Toujours un par un : des créations simultanées font planter l'API de la Freebox.
+- Le PC ne sert qu'à publier une nouvelle version du site : il ne convertit rien et aucun programme n'y tourne en fond.
 - Le jeton Freebox et la clé TMDB sont alors stockés chez l'hébergeur (`ap-cloud.php`, jamais servi). Pour les retirer : `SYNC_HEBERGEUR=false` puis `deploy.bat`.
 - `deploy.ps1 -SiteSeul` republie le catalogue du PC : un film ajouté entre-temps par la synchro directe revient à la synchro suivante.
 

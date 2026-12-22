@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { config } from '../config.js';
-import { decide, probeFile, spawnTranscode, transcodeAvailable } from '../lib/ffmpeg.js';
 import type { CatalogStore } from '../lib/store.js';
 import { isInside, videoMime } from '../lib/utils.js';
 import type { MediaFile } from '../types.js';
@@ -75,51 +74,5 @@ export function streamRoutes(app: FastifyInstance, store: CatalogStore): void {
       .header('Content-Range', `bytes ${start}-${end}/${size}`)
       .header('Content-Length', String(end - start + 1));
     return reply.send(fs.createReadStream(abs, { start, end, highWaterMark: 1 << 20 }));
-  });
-
-  app.get<{ Params: { id: string } }>('/api/stream/:id/info', async (request, reply) => {
-    const target = await resolveFile(request.params.id);
-    if (!target) return reply.code(404).send({ error: 'Fichier introuvable ou partage Freebox indisponible.' });
-    const info = await probeFile(`${target.file.id}:${target.size}`, target.abs);
-    const decision = decide(target.file.ext, info);
-    return {
-      duration: info?.duration ?? null,
-      videoCodec: info?.videoCodec ?? null,
-      audioCodec: info?.audioCodec ?? null,
-      width: info?.width ?? null,
-      height: info?.height ?? null,
-      audioLanguages: info?.audioLanguages ?? [],
-      needsTranscode: decision.needsTranscode,
-      transcodeAvailable: transcodeAvailable(),
-      reason: decision.reason
-    };
-  });
-
-  app.get<{ Params: { id: string }; Querystring: { start?: string } }>('/api/stream/:id/transcode', async (request, reply) => {
-    if (!transcodeAvailable()) return reply.code(503).send({ error: 'Transcodage FFmpeg désactivé ou binaire introuvable.' });
-    const target = await resolveFile(request.params.id);
-    if (!target) return reply.code(404).send({ error: 'Fichier introuvable ou partage Freebox indisponible.' });
-
-    const start = Math.max(0, Number(request.query.start) || 0);
-    const info = await probeFile(`${target.file.id}:${target.size}`, target.abs);
-    const decision = decide(target.file.ext, info);
-    const child = spawnTranscode(target.abs, start, decision.copyVideo, info?.audioIndex ?? null);
-
-    const kill = (): void => {
-      if (child.exitCode === null && !child.killed) child.kill('SIGKILL');
-    };
-    reply.raw.on('close', kill);
-    child.on('error', (error) => {
-      request.log.error({ err: error }, 'ffmpeg spawn');
-      kill();
-    });
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => {
-      const line = chunk.trim();
-      if (line) request.log.warn({ ffmpeg: line }, 'ffmpeg');
-    });
-
-    reply.header('Content-Type', 'video/mp4').header('Cache-Control', 'no-store');
-    return reply.send(child.stdout);
   });
 }

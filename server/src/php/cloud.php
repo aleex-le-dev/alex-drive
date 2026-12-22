@@ -11,6 +11,7 @@
 declare(strict_types=1);
 
 const APC_BUDGET = 12.0; // secondes de travail par étape
+const APC_RENEW = 30 * 86400; // un lien Freebox est remplacé 30 jours avant d'expirer
 const APC_IGNORED = ['$recycle.bin', 'system volume information', '@eadir', '#recycle', 'lost+found', '.trash', 'sample', 'samples',
   'extras', 'featurettes', 'found.000', 'musiques', 'musique', 'photos', 'enregistrements'];
 const APC_STRONG = ['2160p', '1440p', '1080p', '1080i', '720p', '576p', '480p', '360p', '4k', '8k', 'uhd',
@@ -194,26 +195,50 @@ final class ApcFreebox
     $this->session = '';
   }
 
-  /** Toutes les vidéos du dossier : ['files' => [id => ['relPath','size']], 'complete' => bool]. */
+  /** Contenu de plusieurs dossiers : [[rel => entrées], [rel => erreur]]. Les lectures ratées sont reprises 3 fois, de moins en moins vite. */
+  private function listDirs(array $level): array
+  {
+    $lists = [];
+    $errors = [];
+    foreach ([6, 3, 1, 1] as $attempt => $parallel) {
+      if ($attempt > 0) {
+        usleep(400000 * $attempt);
+        if (strpos(implode(' ', $errors), 'auth_required') !== false) {
+          $this->session = '';
+          $this->open();
+        }
+      }
+      $errors = [];
+      $requests = [];
+      foreach ($level as $rel => $path) $requests[$rel] = $this->build('GET', '/fs/ls/' . rawurlencode($path) . '?removeHidden=1&countSubFolder=0');
+      foreach (apc_http($requests, $parallel, 10) as $rel => $response) {
+        try {
+          $entries = $this->read($response);
+          $lists[$rel] = ($entries['entries'] ?? $entries) ?: [];
+          unset($level[$rel]);
+        } catch (Throwable $error) {
+          $errors[$rel] = $error->getMessage();
+        }
+      }
+      if (!$level) break;
+    }
+    return [$lists, $errors];
+  }
+
+  /** Toutes les vidéos du dossier : ['files' => [id => ['relPath','size']], 'complete' => bool, 'errors' => [dossier => cause]]. */
   public function walk(): array
   {
     $files = [];
-    $complete = true;
+    $failed = [];
     $level = ['' => base64_encode($this->cfg['media_root'])];
     while ($level) {
-      $requests = [];
-      foreach ($level as $rel => $path) $requests[$rel] = $this->build('GET', '/fs/ls/' . rawurlencode($path) . '?removeHidden=1&countSubFolder=0');
+      [$lists, $errors] = $this->listDirs($level);
+      if (isset($errors[''])) throw new RuntimeException('Dossier des films illisible (disque débranché ?) : ' . $errors['']);
+      $failed += $errors;
       $level = [];
-      foreach (apc_http($requests) as $rel => $response) {
+      foreach ($lists as $rel => $entries) {
         $rel = (string)$rel;
-        try {
-          $entries = $this->read($response);
-        } catch (Throwable $error) {
-          if ($rel === '') throw new RuntimeException('Dossier des films illisible (disque débranché ?) : ' . $error->getMessage());
-          $complete = false;
-          continue;
-        }
-        foreach (($entries['entries'] ?? $entries) ?: [] as $entry) {
+        foreach ($entries as $entry) {
           $name = (string)$entry['name'];
           $lower = mb_strtolower($name, 'UTF-8');
           if ($name === '' || $name[0] === '.' || !empty($entry['hidden'])) continue;
@@ -229,7 +254,7 @@ final class ApcFreebox
         }
       }
     }
-    return ['files' => $files, 'complete' => $complete];
+    return ['files' => $files, 'complete' => !$failed, 'errors' => $failed];
   }
 
   /** Liens existants encore valables 30 jours : [chemin base64 => token]. */
@@ -239,7 +264,31 @@ final class ApcFreebox
     $out = [];
     foreach (($result['entries'] ?? $result) ?: [] as $link) {
       $expire = (int)($link['expire'] ?? 0);
-      if ($expire === 0 || $expire > time() + 30 * 86400) $out[(string)$link['path']] = (string)$link['token'];
+      if ($expire === 0 || $expire > time() + APC_RENEW) $out[(string)$link['path']] = (string)$link['token'];
+    }
+    return $out;
+  }
+
+  /** Crée des liens un par un ([clé => chemin base64] → [clé => token]) : des créations simultanées font planter l'API de la Freebox. */
+  public function createLinks(array $paths): array
+  {
+    $expire = $this->cfg['link_days'] > 0 ? time() + $this->cfg['link_days'] * 86400 : 0;
+    $out = [];
+    foreach ($paths as $key => $path) {
+      for ($attempt = 1; $attempt <= 3 && !isset($out[$key]); $attempt++) {
+        try {
+          $out[$key] = (string)$this->call('POST', '/share_link/', ['path' => $path, 'expire' => $expire, 'fullurl' => ''])['token'];
+        } catch (Throwable $error) {
+          usleep(700000 * $attempt);
+          if (strpos($error->getMessage(), 'auth_required') === false) continue;
+          try {
+            $this->session = '';
+            $this->open();
+          } catch (Throwable $offline) {
+            // nouvel essai, puis à la prochaine synchro
+          }
+        }
+      }
     }
     return $out;
   }
@@ -654,6 +703,51 @@ function apc_catalog(): stdClass
   return $catalog;
 }
 
+/** Liens du catalogue bientôt expirés ou disparus : [[id du fichier, champ, chemin base64]]. */
+function apc_expiring(array $cfg, array $files, array $valid): array
+{
+  $tokens = array_flip($valid);
+  $out = [];
+  foreach (apc_catalog()->items as $item) {
+    foreach ($item->files as $file) {
+      if (!isset($files[$file->id])) continue;
+      foreach (['downloadUrl' => $files[$file->id]['relPath'], 'audioUrl' => "AlexFlix-audio/{$file->id}.m4a"] as $field => $relPath) {
+        if (!preg_match('#^https://[^/]+/share/([^/]+)/([^/]+)$#', (string)($file->{$field} ?? ''), $match) || isset($tokens[$match[1]])) continue;
+        if ($field === 'audioUrl') $relPath = 'AlexFlix-audio/' . rawurldecode($match[2]); // un film renommé garde l'ancien nom de son
+        $out[] = [$file->id, $field, base64_encode($cfg['media_root'] . '/' . $relPath)];
+      }
+    }
+  }
+  return $out;
+}
+
+/** Remplace une partie des liens expirants dans le catalogue ; rend le nombre de liens changés. */
+function apc_renew(array $cfg, ApcFreebox $freebox, stdClass $catalog, array &$state, array $valid, float $deadline): int
+{
+  $changed = 0;
+  while ($state['renew'] && microtime(true) < $deadline) {
+    $batch = array_splice($state['renew'], 0, 10);
+    $missing = [];
+    foreach ($batch as $index => [, , $path]) if (!isset($valid[$path])) $missing[$index] = $path;
+    $created = $freebox->createLinks($missing);
+    $tokens = [];
+    foreach ($batch as $index => [$id, $field, $path]) {
+      $token = $valid[$path] ?? $created[$index] ?? null;
+      if ($token !== null) $tokens[$id][$field] = $token;
+      else $state['notRenewed'] = ($state['notRenewed'] ?? 0) + 1;
+    }
+    foreach ($catalog->items as $item) {
+      foreach ($item->files as $file) {
+        foreach ($tokens[$file->id] ?? [] as $field => $token) {
+          $file->{$field} = $cfg['origin'] . '/share/' . $token . '/' . basename((string)$file->{$field});
+          $changed++;
+        }
+      }
+    }
+  }
+  return $changed;
+}
+
 /** Compare le disque au catalogue publié. */
 function apc_compare(array $cfg, ApcFreebox $freebox): array
 {
@@ -669,6 +763,9 @@ function apc_compare(array $cfg, ApcFreebox $freebox): array
     }
   }
   $total = count($known);
+  if (!$walk['complete'] && count($walk['files']) < $total * 0.8) {
+    throw new RuntimeException(count($walk['errors']) . ' dossier(s) illisible(s) depuis l’hébergeur, réessayez dans un instant. Cause : ' . reset($walk['errors']) . ' Rien n’a été modifié.');
+  }
   if ($total >= 20 && count($walk['files']) < $total * 0.8) {
     throw new RuntimeException('Protection : ' . count($walk['files']) . " vidéos trouvées sur $total connues. Disque débranché ? Rien n’a été modifié.");
   }
@@ -676,7 +773,7 @@ function apc_compare(array $cfg, ApcFreebox $freebox): array
   foreach (array_diff_key($walk['files'], $known) as $id => $file) $added[] = ['id' => (string)$id] + $file;
   // Un dossier illisible ne doit jamais faire disparaître ses films du site.
   $removed = $walk['complete'] ? array_diff_key($known, $walk['files']) : [];
-  return ['added' => $added, 'removed' => $removed, 'folders' => array_map('strval', array_keys($folders))];
+  return ['files' => $walk['files'], 'added' => $added, 'removed' => $removed, 'folders' => array_map('strval', array_keys($folders))];
 }
 
 function apc_add_file(array $cfg, ApcFreebox $freebox, stdClass $catalog, array $file, array $links, array &$state): void
@@ -796,13 +893,14 @@ function apc_handle(string $action): array
     if ($action === 'start') {
       $diff = apc_compare($cfg, $freebox);
       $state = ['state' => 'running', 'queue' => $diff['added'], 'total' => count($diff['added']), 'removed' => $diff['removed'],
-        'folders' => $diff['folders'], 'doneIds' => [], 'addedNames' => [], 'errors' => [], 'finishedAt' => null];
+        'folders' => $diff['folders'], 'renew' => apc_expiring($cfg, $diff['files'], $freebox->links()), 'doneIds' => [], 'addedNames' => [], 'errors' => [], 'finishedAt' => null];
       apc_write_json('.ap-cloud.json', $state);
       return apc_public($state);
     }
 
     $catalog = apc_catalog();
-    $links = $state['queue'] ? $freebox->links() : [];
+    $state['renew'] = $state['renew'] ?? [];
+    $links = $state['queue'] || $state['renew'] ? $freebox->links() : [];
     $deadline = microtime(true) + APC_BUDGET;
     while ($state['queue'] && microtime(true) < $deadline) {
       $file = array_shift($state['queue']);
@@ -815,17 +913,15 @@ function apc_handle(string $action): array
         $state['errors'][] = "$name : " . $error->getMessage();
       }
     }
-    if (!$state['queue']) {
+    $renewed = $state['queue'] ? 0 : apc_renew($cfg, $freebox, $catalog, $state, $links, $deadline);
+    if (!$state['queue'] && !$state['renew']) {
+      if (!empty($state['notRenewed'])) $state['errors'][] = $state['notRenewed'] . ' lien(s) à renouveler : nouvel essai à la prochaine synchro.';
       apc_finish($catalog, $state);
       $state['state'] = 'done';
       $state['finishedAt'] = apc_now();
     }
-    if ($state['doneIds'] || $state['removed']) apc_save_catalog($catalog);
+    if ($state['doneIds'] || $state['removed'] || $renewed) apc_save_catalog($catalog);
     apc_write_json('.ap-cloud.json', $state);
-    // Au prochain allumage, le PC refera une synchro complète (son Dolby → AAC, images HD).
-    if ($state['state'] === 'done' && ($state['doneIds'] || $state['removed']) && !is_file(__DIR__ . '/.ap-sync.json')) {
-      apc_write_json('.ap-sync.json', ['requestedAt' => gmdate('c'), 'kind' => 'sync', 'auto' => true]);
-    }
     return apc_public($state);
   } finally {
     $freebox->close();

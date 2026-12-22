@@ -147,14 +147,18 @@ if (!skipLinks) {
 if (!store.data.baselineAt && store.baselineAt()) await store.save();
 
 const { genres, keywords } = store.facets();
-// Pistes son AAC séparées (npm run audio) pour les vidéos en Dolby, illisible par les navigateurs.
+// Sons déjà convertis et rangés sur la Freebox (AlexFlix-audio) ; les nouveaux sont faits par le site, dans /son/.
 const audioTracks = JSON.parse(await fs.readFile(path.join(config.dataDir, 'audio-tracks.json'), 'utf8').catch(() => '{}')) as Record<
   string,
   { status: string; relPath: string; url?: string }
 >;
+// Le port d'accès distant de la Freebox peut changer : les sons suivent l'adresse à jour des liens vidéo.
+const shareOrigins = new Map(Object.values(links).map((link) => [new URL(link.url).hostname, new URL(link.url).origin]));
 const audioUrlOf = (fileId: string): string | null => {
   const track = audioTracks[fileId];
-  return track?.status === 'done' && track.url && track.relPath === store.data.files[fileId]?.relPath ? track.url : null;
+  if (track?.status !== 'done' || !track.url || track.relPath !== store.data.files[fileId]?.relPath) return null;
+  const url = new URL(track.url);
+  return track.url.replace(url.origin, shareOrigins.get(url.hostname) ?? url.origin);
 };
 type PublishedFile = ItemDTO['files'][number] & { downloadUrl: string | null; audioUrl: string | null };
 // Âge conseillé (profil Enfants), classification TMDB mise en cache.
@@ -196,8 +200,7 @@ const catalog = {
   genres,
   keywords,
   scan: idleStatus(),
-  tmdbEnabled: false,
-  transcodeAvailable: false
+  tmdbEnabled: false
 };
 
 await fs.rm(stageDir, { recursive: true, force: true });
@@ -226,9 +229,13 @@ async function prepareCloudSync(): Promise<boolean> {
   await fs.writeFile(path.join(stageDir, 'ap-cloud.php'), cloudPhp(origins[origins.length - 1].origin, saved.app_token));
   await fs.writeFile(path.join(stageDir, '.ap-lookups.json'), JSON.stringify(lookups));
   await fs.copyFile(new URL('./php/cloud.php', import.meta.url), path.join(stageDir, 'ap-cloud-lib.php'));
+  await fs.copyFile(new URL('./php/son.php', import.meta.url), path.join(stageDir, 'ap-son.php'));
+  // Son déjà jugé lisible tel quel (ou vidéo abîmée) : inutile de réexaminer ces vidéos en ligne.
+  const known = Object.entries(audioTracks).filter(([, track]) => track.status !== 'done').map(([id]) => id);
+  await fs.writeFile(path.join(stageDir, '.ap-son-known.json'), JSON.stringify(known));
   return true;
 }
-const cloudFiles = ['.ap-lookups.json', 'ap-cloud-lib.php', 'ap-cloud.php'];
+const cloudFiles = ['.ap-lookups.json', '.ap-son-known.json', 'ap-son.php', 'ap-cloud-lib.php', 'ap-cloud.php'];
 const cloudReady = await prepareCloudSync();
 
 const remoteRoot = config.ftpRemoteDir.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
@@ -316,6 +323,15 @@ try {
     .filter((entry) => entry.isFile() && entry.name !== 'index.html')
     .map((entry) => entry.name);
   for (const name of rootFiles) await upload(path.join(distDir, name), remotePath(name));
+  // Sons convertis par le site : repris dans le catalogue publié, en priorité sur ceux de la Freebox.
+  await withRetry('son', () => client.ensureDir(remotePath('son')));
+  const onlineSounds = new Set((await withRetry('son', () => client.list(remotePath('son')))).map((entry) => entry.name));
+  const previousIds = new Map(Object.entries(catalog.moved).map(([from, to]) => [to, from]));
+  for (const file of items.flatMap((item) => item.files)) {
+    const name = [file.id, previousIds.get(file.id)].map((id) => `${id}.m4a`).find((candidate) => onlineSounds.has(candidate));
+    if (name) file.audioUrl = `/son/${name}`;
+  }
+  await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
   await upload(path.join(stageDir, 'catalog.json'), remotePath('catalog.json'));
   await upload(path.join(distDir, 'index.html'), remotePath('index.html'));
 

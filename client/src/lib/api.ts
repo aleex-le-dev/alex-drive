@@ -1,4 +1,4 @@
-import type { CatalogResponse, MediaFileDTO, MediaItem, MediaType, ScanStatus, StreamInfo } from '../types';
+import type { CatalogResponse, MediaFileDTO, MediaItem, MediaType, ScanStatus } from '../types';
 import { setBaseline } from './format';
 import { setMovedFiles } from './storage';
 
@@ -12,18 +12,6 @@ export class ApiError extends Error {
     this.status = status;
   }
 }
-
-export const EMPTY_STREAM_INFO: StreamInfo = {
-  duration: null,
-  videoCodec: null,
-  audioCodec: null,
-  width: null,
-  height: null,
-  audioLanguages: [],
-  needsTranscode: false,
-  transcodeAvailable: false,
-  reason: ''
-};
 
 const downloadUrls = new Map<string, string>();
 const audioUrls = new Map<string, string>();
@@ -84,8 +72,6 @@ export const api = {
       ? unavailable<{ started: boolean; status: ScanStatus }>()
       : request<{ started: boolean; status: ScanStatus }>('/api/scan', { method: 'POST', body: JSON.stringify({ full }) }),
   scanStatus: () => (VITRINE ? unavailable<ScanStatus>() : request<ScanStatus>('/api/scan/status')),
-  streamInfo: (fileId: string) =>
-    VITRINE ? Promise.resolve(EMPTY_STREAM_INFO) : request<StreamInfo>(`/api/stream/${encodeURIComponent(fileId)}/info`),
   match: (itemId: string, tmdbId: number, type: MediaType) =>
     VITRINE
       ? unavailable<MediaItem>()
@@ -117,11 +103,11 @@ export const imageUrl = (name: string | null | undefined): string | null => {
 export const streamUrl = (fileId: string): string =>
   VITRINE ? (downloadUrls.get(fileId) ?? '') : `/api/stream/${encodeURIComponent(fileId)}`;
 
-export const transcodeUrl = (fileId: string, start: number): string =>
-  `/api/stream/${encodeURIComponent(fileId)}/transcode?start=${Math.max(0, Math.floor(start))}`;
-
 /** Piste son AAC à jouer en parallèle de la vidéo (muette), si la vidéo est en Dolby. */
 export const audioTrackUrl = (fileId: string): string | null => (VITRINE ? (audioUrls.get(fileId) ?? null) : null);
+
+/** Son converti pendant la visite : utilisable sans recharger la page. */
+export const setAudioTrackUrl = (fileId: string, url: string): void => void audioUrls.set(fileId, url);
 
 export const downloadUrl = (file: MediaFileDTO): string | null =>
   VITRINE ? (file.downloadUrl ?? null) : `/api/stream/${encodeURIComponent(file.id)}?download=1`;

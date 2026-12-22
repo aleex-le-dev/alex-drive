@@ -6,7 +6,6 @@ import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import fastifyStatic from '@fastify/static';
 import { config, validateConfig } from './config.js';
-import { detectFfmpeg, transcodeAvailable } from './lib/ffmpeg.js';
 import { Scanner } from './lib/scanner.js';
 import { CatalogStore } from './lib/store.js';
 import { tmdbEnabled } from './lib/tmdb.js';
@@ -63,8 +62,7 @@ app.get('/api/health', async () => ({
   name: 'Alex Drive',
   status: 'ok',
   mediaReachable: fs.existsSync(config.mediaPath),
-  tmdb: tmdbEnabled(),
-  transcode: transcodeAvailable()
+  tmdb: tmdbEnabled()
 }));
 
 authRoutes(app);
@@ -92,13 +90,12 @@ if (fs.existsSync(path.join(config.clientDist, 'index.html'))) {
   });
 }
 
-await detectFfmpeg();
 await app.listen({ port: config.port, host: config.host });
 
 app.log.info(
   `Alex Drive prêt sur http://localhost:${config.port} · médias : ${config.mediaPath} · TMDB : ${
     tmdbEnabled() ? 'actif' : 'désactivé'
-  } · FFmpeg : ${transcodeAvailable() ? 'actif' : 'inactif'}`
+  }`
 );
 
 if (config.scanOnStart) scanner.start();

@@ -60,9 +60,8 @@ export const config = {
   corsOrigin: list('CORS_ORIGIN', []),
   scanOnStart: bool('SCAN_ON_START', true),
   scanIntervalMinutes: int('SCAN_INTERVAL_MINUTES', 60),
-  enableTranscode: bool('ENABLE_TRANSCODE', true),
+  /** Pochettes WebP au moment du deploy (aucune conversion de son ou de vidéo). */
   ffmpegPath: str('FFMPEG_PATH', 'ffmpeg'),
-  ffprobePath: str('FFPROBE_PATH', 'ffprobe'),
   clientDist: path.join(PROJECT_ROOT, 'client', 'dist'),
   scanSource: str('SCAN_SOURCE', 'auto').toLowerCase(),
   scanExclude: list('SCAN_EXCLUDE', []).map((name) => name.toLowerCase()),
