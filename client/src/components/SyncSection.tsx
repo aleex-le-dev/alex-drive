@@ -35,7 +35,7 @@ function Names({ label, count, names, open = false }: { label: string; count?: n
   );
 }
 
-/** Paramètres › Bibliothèque : la synchro est automatique (librarySync.ts), la carte montre l'état et permet de la forcer. */
+/** Synchronisation › Bibliothèque : la synchro est automatique (librarySync.ts), la carte montre l'état et permet de la forcer. */
 export function SyncSection() {
   const { cloud, busy, finishedHere, error } = useCloudSync();
   const sound = useSoundSync();

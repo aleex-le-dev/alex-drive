@@ -99,7 +99,7 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     const url = streamUrl(fileIdRef.current);
     if (!url) {
       setWaiting(false);
-      setError('Aucun lien Freebox pour ce fichier : lancez la synchro depuis les Paramètres.');
+      setError('Aucun lien Freebox pour ce fichier : lancez la synchro depuis Synchronisation.');
       return;
     }
     setError(null);

@@ -214,7 +214,7 @@ export async function runSoundSync(): Promise<void> {
   }
 }
 
-/** Après une synchro : conversion immédiate si la connexion s'y prête, sinon simple rappel dans Paramètres. */
+/** Après une synchro : conversion immédiate si la connexion s'y prête, sinon simple rappel dans Synchronisation. */
 export async function autoSound(): Promise<void> {
   if (canConvertAlone()) await runSoundSync();
   else await loadPendingSounds();

@@ -311,7 +311,7 @@ function as_pending(): array
   return $out;
 }
 
-/** Résumé affiché dans Paramètres : file d'attente, sons ajoutés, derniers films, sons impossibles. */
+/** Résumé affiché dans Synchronisation : file d'attente, sons ajoutés, derniers films, sons impossibles. */
 function as_summary(array $pending): array
 {
   $known = apc_read_json('.ap-son-known.json', []);

@@ -4,7 +4,7 @@
  *
  * L'hébergeur interroge la Freebox à distance (API Freebox OS en HTTPS), reconnaît les nouveaux fichiers via TMDB,
  * crée leurs liens de partage et complète catalog.json. Travail découpé en étapes courtes (limite de temps PHP) :
- * la page Paramètres rappelle « step » jusqu'à la fin. Ne modifie ni ne supprime aucun fichier vidéo.
+ * la page Synchronisation rappelle « step » jusqu'à la fin. Ne modifie ni ne supprime aucun fichier vidéo.
  * Reprend les règles de parser.ts, tmdb.ts, scanner.ts et store.ts : toute évolution là-bas est à reporter ici.
  * Compatible PHP 7.4+.
  */
