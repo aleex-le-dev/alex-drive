@@ -105,9 +105,9 @@ export function SyncSection() {
         </button>
       )}
 
-      {(sound.step || sound.pending > 0) && (
+      {(sound.step || sound.pending + sound.toStore > 0) && (
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-white/10 pt-4 text-sm">
-          <p className="min-w-0 truncate text-neutral-300">{sound.title ?? `${plural(sound.pending, 'film')} sans son`}</p>
+          <p className="min-w-0 truncate text-neutral-300">{sound.title ?? (sound.pending > 0 ? `${plural(sound.pending, 'film')} sans son` : `${plural(sound.toStore, 'son')} à ranger sur la Freebox`)}</p>
           {sound.step ? (
             <span className="shrink-0 tabular-nums text-white">{sound.step}</span>
           ) : (
@@ -122,7 +122,6 @@ export function SyncSection() {
       {sound.summary && (
         <div className="mt-4">
           <Names label="En attente de son" count={sound.pending} names={sound.summary.queue} open />
-          <Names label="Sons ajoutés par le site" count={sound.summary.soundCount} names={sound.summary.sounds} />
           <Names label="Derniers films et épisodes ajoutés" names={sound.summary.added} />
           <Names label="Son impossible à convertir" count={sound.summary.failed.length} names={sound.summary.failed} />
         </div>

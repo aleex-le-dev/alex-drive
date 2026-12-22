@@ -63,7 +63,7 @@ Double-cliquer sur **`deploy.bat`** : scan du disque, pochettes TMDB, liens Free
 Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, le site se met à jour sans le PC : à l'ouverture (une fois par heure au plus) ou depuis Synchronisation, l'hébergeur interroge la Freebox à distance, reconnaît les nouveaux films via TMDB et met le catalogue à jour.
 
 - Il faut l'accès distant HTTPS de Freebox OS et un domaine avec certificat valide (déjà nécessaires pour la lecture).
-- Son Dolby ou DTS (MKV, MP4) : l'hébergeur extrait la piste (`server/src/php/son.php`), l'appareil qui a le site ouvert la convertit en AAC (`client/src/lib/soundSync.ts`) et la renvoie dans `/son/`. Automatique en Wi-Fi ; en 4G et sur iPhone, bouton « Convertir » dans Synchronisation.
+- Son Dolby ou DTS (MKV, MP4) : l'hébergeur extrait la piste (`server/src/php/son.php`), l'appareil qui a le site ouvert la convertit en AAC (`client/src/lib/soundSync.ts`) et la renvoie ; l'hébergeur la range alors sur la Freebox dans `.AlexFlix-audio`, dossier masqué unique pour tous les sons (le renommer coupe leurs liens). Automatique à la maison ; ailleurs, bouton « Convertir » dans Synchronisation. Un son disparu est refait à la synchro suivante.
 - Les liens de partage Freebox sont renouvelés pendant la synchro, 30 jours avant leur expiration. Toujours un par un : des créations simultanées font planter l'API de la Freebox.
 - Le PC ne sert qu'à publier une nouvelle version du site : il ne convertit rien et aucun programme n'y tourne en fond.
 - Le jeton Freebox et la clé TMDB sont alors stockés chez l'hébergeur (`ap-cloud.php`, jamais servi). Pour les retirer : `SYNC_HEBERGEUR=false` puis `deploy.bat`.

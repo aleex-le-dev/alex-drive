@@ -12,6 +12,7 @@ declare(strict_types=1);
 
 const APC_BUDGET = 12.0; // secondes de travail par étape
 const APC_RENEW = 30 * 86400; // un lien Freebox est remplacé 30 jours avant d'expirer
+const APC_SOUNDS = '.AlexFlix-audio'; // dossier unique des sons sur le disque de la Freebox, masqué par le point
 const APC_IGNORED = ['$recycle.bin', 'system volume information', '@eadir', '#recycle', 'lost+found', '.trash', 'sample', 'samples',
   'extras', 'featurettes', 'found.000', 'musiques', 'musique', 'photos', 'enregistrements'];
 const APC_STRONG = ['2160p', '1440p', '1080p', '1080i', '720p', '576p', '480p', '360p', '4k', '8k', 'uhd',
@@ -293,6 +294,88 @@ final class ApcFreebox
     return $out;
   }
 
+  /** Sons présents dans .AlexFlix-audio : [nom => taille]. */
+  public function sounds(): array
+  {
+    [$lists, $errors] = $this->listDirs(['sons' => base64_encode($this->cfg['media_root'] . '/' . APC_SOUNDS)]);
+    if ($errors) throw new RuntimeException('Dossier des sons illisible : ' . reset($errors));
+    $out = [];
+    foreach ($lists['sons'] as $entry) if ($entry['type'] !== 'dir') $out[(string)$entry['name']] = (int)($entry['size'] ?? 0);
+    return $out;
+  }
+
+  /** Dépose un son dans .AlexFlix-audio (API WebSocket /ws/upload : chaque bloc est acquitté avant le suivant). */
+  public function uploadSound(string $local, string $name): void
+  {
+    $url = parse_url($this->base);
+    $host = $url['host'];
+    $port = $url['port'] ?? 443;
+    $socket = @stream_socket_client("ssl://$host:$port", $errno, $message, 10);
+    $file = fopen($local, 'rb');
+    if ($socket === false || $file === false) throw new RuntimeException("Envoi vers la Freebox impossible : $message");
+    try {
+      stream_set_timeout($socket, 30);
+      fwrite($socket, "GET {$url['path']}/ws/upload HTTP/1.1\r\nHost: $host:$port\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        . 'Sec-WebSocket-Key: ' . base64_encode(random_bytes(16)) . "\r\nSec-WebSocket-Version: 13\r\nX-Fbx-App-Auth: {$this->session}\r\n\r\n");
+      $status = (string)fgets($socket);
+      while (($line = fgets($socket)) !== false && trim($line) !== '');
+      if (strpos($status, ' 101') === false) throw new RuntimeException('Envoi refusé par la Freebox (' . trim($status) . ').');
+      $this->frame($socket, 1, json_encode(['action' => 'upload_start', 'request_id' => 1, 'size' => filesize($local),
+        'dirname' => base64_encode($this->cfg['media_root'] . '/' . APC_SOUNDS), 'filename' => $name, 'force' => 'overwrite']));
+      $this->reply($socket);
+      while (($chunk = (string)fread($file, 1048576)) !== '') {
+        $this->frame($socket, 2, $chunk);
+        $this->reply($socket);
+      }
+      $this->frame($socket, 1, json_encode(['action' => 'upload_finalize', 'request_id' => 1]));
+      $this->reply($socket);
+    } finally {
+      fclose($file);
+      fclose($socket);
+    }
+  }
+
+  private function frame($socket, int $opcode, string $data): void
+  {
+    $length = strlen($data);
+    $mask = random_bytes(4);
+    $out = chr(0x80 | $opcode) . ($length < 126 ? chr(0x80 | $length) : ($length < 65536 ? chr(0xFE) . pack('n', $length) : chr(0xFF) . pack('J', $length)))
+      . $mask . ($data ^ str_repeat($mask, intdiv($length, 4) + 1));
+    for ($sent = 0; $sent < strlen($out); $sent += $count) {
+      $count = fwrite($socket, $sent === 0 ? $out : substr($out, $sent));
+      if (!$count) throw new RuntimeException('Connexion à la Freebox coupée pendant l’envoi du son.');
+    }
+  }
+
+  private function bytes($socket, int $length): string
+  {
+    $data = '';
+    while (strlen($data) < $length) {
+      $part = fread($socket, $length - strlen($data));
+      if ($part === false || $part === '') throw new RuntimeException('La Freebox ne répond plus pendant l’envoi du son.');
+      $data .= $part;
+    }
+    return $data;
+  }
+
+  private function reply($socket): void
+  {
+    for (;;) {
+      $head = $this->bytes($socket, 2);
+      $length = ord($head[1]) & 127;
+      if ($length === 126) $length = unpack('n', $this->bytes($socket, 2))[1];
+      elseif ($length === 127) $length = unpack('J', $this->bytes($socket, 8))[1];
+      $data = $length > 0 ? $this->bytes($socket, $length) : '';
+      $opcode = ord($head[0]) & 15;
+      if ($opcode === 9) $this->frame($socket, 10, $data);
+      if ($opcode === 8) throw new RuntimeException('La Freebox a interrompu l’envoi du son.');
+      if ($opcode !== 1) continue;
+      $message = (array)json_decode($data, true);
+      if (empty($message['success'])) throw new RuntimeException('Freebox ' . ($message['error_code'] ?? '') . ' : ' . ($message['msg'] ?? 'envoi du son refusé'));
+      return;
+    }
+  }
+
   public function linkUrl(string $relPath, array $links): string
   {
     $path = base64_encode($this->cfg['media_root'] . '/' . $relPath);
@@ -438,6 +521,9 @@ function apc_search(array $cfg, string $type, string $title, ?int $year): ?int
     $key = apc_key($query) . '|' . $attemptYear;
     if (mb_strlen($query, 'UTF-8') >= 2 && !isset($attempts[$key])) $attempts[$key] = [$query, $attemptYear, $strict];
   };
+  // « Thor 1 (2011) » : le premier film d'une saga ne porte pas de numéro chez TMDB.
+  $unnumbered = (string)preg_replace('/\s+1$/', '', $title);
+  if ($year && $unnumbered !== $title) $add($unnumbered, $year, true);
   if ($year) {
     $add($title, $year, false);
     $add("$title $year", null, false);
@@ -477,7 +563,8 @@ function apc_search(array $cfg, string $type, string $title, ?int $year): ?int
     $best = null;
     $bestScore = -INF;
     foreach (array_slice($candidates, 0, 8) as $index => $result) {
-      $score = -$index * 0.5 + min(($result['popularity'] ?? 0) / 50, 3);
+      // Le nombre de votes évite qu'un making-of ou un homonyme confidentiel passe devant le vrai film.
+      $score = -$index * 0.5 + min(($result['popularity'] ?? 0) / 50, 3) + log10(1 + ($result['vote_count'] ?? 0)) * 1.5;
       if (in_array($target, apc_result_names($result), true)) $score += 10;
       $gap = $year ? abs(apc_result_year($result) - $year) : 9;
       $score += $gap === 0 ? 5 : ($gap === 1 ? 2 : 0);
@@ -711,9 +798,9 @@ function apc_expiring(array $cfg, array $files, array $valid): array
   foreach (apc_catalog()->items as $item) {
     foreach ($item->files as $file) {
       if (!isset($files[$file->id])) continue;
-      foreach (['downloadUrl' => $files[$file->id]['relPath'], 'audioUrl' => "AlexFlix-audio/{$file->id}.m4a"] as $field => $relPath) {
+      foreach (['downloadUrl' => $files[$file->id]['relPath'], 'audioUrl' => ''] as $field => $relPath) {
         if (!preg_match('#^https://[^/]+/share/([^/]+)/([^/]+)$#', (string)($file->{$field} ?? ''), $match) || isset($tokens[$match[1]])) continue;
-        if ($field === 'audioUrl') $relPath = 'AlexFlix-audio/' . rawurldecode($match[2]); // un film renommé garde l'ancien nom de son
+        if ($field === 'audioUrl') $relPath = APC_SOUNDS . '/' . rawurldecode($match[2]); // un film renommé garde l'ancien nom de son
         $out[] = [$file->id, $field, base64_encode($cfg['media_root'] . '/' . $relPath)];
       }
     }
@@ -722,6 +809,21 @@ function apc_expiring(array $cfg, array $files, array $valid): array
 }
 
 /** Remplace une partie des liens expirants dans le catalogue ; rend le nombre de liens changés. */
+/** Vidéos dont le son a disparu de la Freebox : lien retiré, le site le refera. Garde-fou : une liste douteuse ne change rien. */
+function apc_lost_sounds(array $sounds): array
+{
+  $lost = [];
+  $total = 0;
+  foreach (apc_catalog()->items as $item) {
+    foreach ($item->files as $file) {
+      if (strpos((string)($file->audioUrl ?? ''), '/share/') === false) continue;
+      $total++;
+      if (!isset($sounds[rawurldecode(basename($file->audioUrl))])) $lost[] = $file->id;
+    }
+  }
+  return count($lost) > $total * 0.2 ? [] : $lost;
+}
+
 function apc_renew(array $cfg, ApcFreebox $freebox, stdClass $catalog, array &$state, array $valid, float $deadline): int
 {
   $changed = 0;
@@ -811,7 +913,9 @@ function apc_add_file(array $cfg, ApcFreebox $freebox, stdClass $catalog, array 
   if (!in_array($category, $item->categories, true)) $item->categories[] = $category;
   if ($collection !== '' && !in_array($collection, $item->collections, true)) $item->collections[] = $collection;
   $item->files[] = (object)['id' => $file['id'], 'name' => basename($file['relPath']), 'ext' => apc_ext($file['relPath']), 'size' => $file['size'],
-    'season' => $season, 'episode' => $parsed['episode'], 'addedAt' => $now, 'downloadUrl' => $url, 'audioUrl' => null];
+    'season' => $season, 'episode' => $parsed['episode'], 'addedAt' => $now, 'downloadUrl' => $url,
+    // Film déjà converti autrefois : son retrouvé sur la Freebox.
+    'audioUrl' => isset($state['sounds'][$file['id'] . '.m4a']) ? $freebox->linkUrl(APC_SOUNDS . "/{$file['id']}.m4a", $links) : null];
   usort($item->files, function ($a, $b) {
     return [(int)$a->season, (int)$a->episode, $a->name] <=> [(int)$b->season, (int)$b->episode, $b->name];
   });
@@ -892,7 +996,8 @@ function apc_handle(string $action): array
     }
     if ($action === 'start') {
       $diff = apc_compare($cfg, $freebox);
-      $state = ['state' => 'running', 'queue' => $diff['added'], 'total' => count($diff['added']), 'removed' => $diff['removed'],
+      $sounds = $freebox->sounds();
+      $state = ['state' => 'running', 'sounds' => $diff['added'] ? $sounds : [], 'lostSounds' => apc_lost_sounds($sounds), 'queue' => $diff['added'], 'total' => count($diff['added']), 'removed' => $diff['removed'],
         'folders' => $diff['folders'], 'renew' => apc_expiring($cfg, $diff['files'], $freebox->links()), 'doneIds' => [], 'addedNames' => [], 'errors' => [], 'finishedAt' => null];
       apc_write_json('.ap-cloud.json', $state);
       return apc_public($state);
@@ -916,11 +1021,13 @@ function apc_handle(string $action): array
     $renewed = $state['queue'] ? 0 : apc_renew($cfg, $freebox, $catalog, $state, $links, $deadline);
     if (!$state['queue'] && !$state['renew']) {
       if (!empty($state['notRenewed'])) $state['errors'][] = $state['notRenewed'] . ' lien(s) à renouveler : nouvel essai à la prochaine synchro.';
+      $lost = array_flip($state['lostSounds'] ?? []);
+      foreach ($catalog->items as $item) foreach ($item->files as $file) if (isset($lost[$file->id])) $file->audioUrl = null;
       apc_finish($catalog, $state);
       $state['state'] = 'done';
       $state['finishedAt'] = apc_now();
     }
-    if ($state['doneIds'] || $state['removed'] || $renewed) apc_save_catalog($catalog);
+    if ($state['doneIds'] || $state['removed'] || !empty($state['lostSounds']) || $renewed) apc_save_catalog($catalog);
     apc_write_json('.ap-cloud.json', $state);
     return apc_public($state);
   } finally {

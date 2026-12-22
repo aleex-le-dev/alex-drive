@@ -304,35 +304,33 @@ function as_pending(): array
     foreach ($item->files as $file) {
       if (!empty($file->audioUrl) || empty($file->downloadUrl) || !in_array($file->ext, ['.mkv', '.mp4', '.m4v'], true) || isset($known[$file->id])) continue;
       $mark = $seen[$file->id] ?? null;
-      if ($mark && ($mark['result'] !== 'retry' || $mark['tries'] >= 3)) continue;
+      if ($mark && $mark['result'] !== 'done' && ($mark['result'] !== 'retry' || $mark['tries'] >= 3)) continue;
       $out[$file->id] = ['id' => $file->id, 'title' => $item->title, 'url' => $file->downloadUrl, 'ext' => $file->ext, 'size' => $file->size];
     }
   }
   return $out;
 }
 
-/** Résumé affiché dans Synchronisation : file d'attente, sons ajoutés, derniers films, sons impossibles. */
+/** Résumé affiché dans Synchronisation : file d'attente, derniers films, sons impossibles. */
 function as_summary(array $pending): array
 {
   $known = apc_read_json('.ap-son-known.json', []);
   $seen = apc_read_json('.ap-son.json', []);
-  $names = $sounds = $added = $failed = [];
+  $names = $added = $failed = [];
   foreach (apc_catalog()->items as $item) {
     foreach ($item->files as $file) {
       $episode = isset($file->season, $file->episode) ? sprintf(' S%02dE%02d', $file->season, $file->episode) : '';
       $names[$file->id] = $item->title . $episode;
       $added[$file->id] = (string)$file->addedAt;
-      if (strpos((string)($file->audioUrl ?? ''), '/son/') === 0) $sounds[$file->id] = (int)@filemtime(__DIR__ . $file->audioUrl);
       $result = $seen[$file->id]['result'] ?? $known[$file->id] ?? '';
       if (empty($file->audioUrl) && !isset($pending[$file->id]) && in_array($result, ['unsupported', 'retry', 'failed'], true)) $failed[$file->id] = true;
     }
   }
-  arsort($sounds);
   arsort($added);
   $list = function (array $ids, int $max) use ($names): array {
     return array_map(function ($id) use ($names) { return $names[$id]; }, array_slice(array_map('strval', array_keys($ids)), 0, $max));
   };
-  return ['queue' => $list($pending, 50), 'sounds' => $list($sounds, 5), 'soundCount' => count($sounds), 'added' => $list($added, 5), 'failed' => $list($failed, 50)];
+  return ['queue' => $list($pending, 50), 'added' => $list($added, 5), 'failed' => $list($failed, 50)];
 }
 
 function as_job(array $job, string $who): array
@@ -448,6 +446,51 @@ function as_finish(string $id, int $size): array
   return ['audioUrl' => "/son/$id.m4a"];
 }
 
+/** Sons encore chez l'hébergeur, en attente de rangement sur la Freebox. */
+function as_waiting(): array
+{
+  $out = [];
+  foreach (apc_catalog()->items as $item) {
+    foreach ($item->files as $file) {
+      if (strpos((string)($file->audioUrl ?? ''), '/son/') === 0 && is_file(__DIR__ . $file->audioUrl)) $out[$file->id] = basename($file->audioUrl);
+    }
+  }
+  return $out;
+}
+
+/** Range un son dans .AlexFlix-audio sur la Freebox, avec les autres, puis libère l'hébergeur. */
+function as_store(): array
+{
+  $waiting = as_waiting();
+  $id = (string)array_key_first($waiting);
+  if ($id === '') return ['toStore' => 0];
+  @set_time_limit(300);
+  ignore_user_abort(true);
+  $name = $waiting[$id];
+  $path = __DIR__ . "/son/$name";
+  $freebox = new ApcFreebox(require __DIR__ . '/ap-cloud.php');
+  $freebox->open();
+  try {
+    $freebox->uploadSound($path, $name);
+    if (($freebox->sounds()[$name] ?? -1) !== filesize($path)) throw new RuntimeException('Son incomplet sur la Freebox, nouvel essai plus tard.');
+    $lock = fopen(__DIR__ . '/.ap-cloud.lock', 'c'); // un seul crée des liens et écrit le catalogue
+    if ($lock === false || !flock($lock, LOCK_EX)) throw new RuntimeException('Catalogue occupé');
+    try {
+      $url = $freebox->linkUrl(APC_SOUNDS . "/$name", $freebox->links());
+      $catalog = apc_catalog();
+      foreach ($catalog->items as $item) foreach ($item->files as $file) if ($file->id === $id) $file->audioUrl = $url;
+      apc_write_json('catalog.json', $catalog);
+    } finally {
+      flock($lock, LOCK_UN);
+      fclose($lock);
+    }
+  } finally {
+    $freebox->close();
+  }
+  @unlink($path);
+  return ['toStore' => count($waiting) - 1, 'id' => $id, 'audioUrl' => $url];
+}
+
 /** Point d'entrée de /__api/son ; null = réponse binaire déjà envoyée. */
 function as_handle(string $method, array $query): ?array
 {
@@ -460,17 +503,19 @@ function as_handle(string $method, array $query): ?array
   $id = (string)($body['id'] ?? '');
   if ($method === 'GET' && $id === '') {
     $first = reset($pending);
-    return ['pending' => count($pending), 'next' => $first ? ['id' => $first['id'], 'title' => $first['title']] : null] + as_summary($pending);
+    return ['pending' => count($pending), 'next' => $first ? ['id' => $first['id'], 'title' => $first['title']] : null, 'toStore' => count(as_waiting())] + as_summary($pending);
   }
-  if (!preg_match('/^[a-f0-9]{16}$/', $id) || !isset($pending[$id])) throw new RuntimeException('Vidéo inconnue ou déjà traitée');
+  $store = $method === 'POST' && ($body['action'] ?? '') === 'store';
+  if (!$store && (!preg_match('/^[a-f0-9]{16}$/', $id) || !isset($pending[$id]))) throw new RuntimeException('Vidéo inconnue ou déjà traitée');
   if ($method === 'GET') {
     as_segment($id, (int)($query['seg'] ?? -1));
     return null;
   }
   $who = (string)($body['who'] ?? '');
   if (!preg_match('/^[a-z0-9]{8,40}$/', $who)) throw new RuntimeException('Requête invalide');
-  $lock = fopen(__DIR__ . '/.ap-son.lock', 'c');
+  $lock = fopen(__DIR__ . ($store ? '/.ap-store.lock' : '/.ap-son.lock'), 'c'); // le rangement ne gêne pas une conversion en cours
   if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) throw new RuntimeException('Conversion déjà en cours, réessayez dans un instant.');
+  if ($store) return as_store();
   if ($binary) {
     as_job($pending[$id], $who);
     return as_receive($id, (int)($query['offset'] ?? -1));

@@ -147,7 +147,7 @@ if (!skipLinks) {
 if (!store.data.baselineAt && store.baselineAt()) await store.save();
 
 const { genres, keywords } = store.facets();
-// Sons déjà convertis et rangés sur la Freebox (AlexFlix-audio) ; les nouveaux sont faits par le site, dans /son/.
+// Sons déjà convertis et rangés sur la Freebox (.AlexFlix-audio) ; les nouveaux sont faits par le site, dans /son/.
 const audioTracks = JSON.parse(await fs.readFile(path.join(config.dataDir, 'audio-tracks.json'), 'utf8').catch(() => '{}')) as Record<
   string,
   { status: string; relPath: string; url?: string }
@@ -323,13 +323,19 @@ try {
     .filter((entry) => entry.isFile() && entry.name !== 'index.html')
     .map((entry) => entry.name);
   for (const name of rootFiles) await upload(path.join(distDir, name), remotePath(name));
-  // Sons convertis par le site : repris dans le catalogue publié, en priorité sur ceux de la Freebox.
-  await withRetry('son', () => client.ensureDir(remotePath('son')));
-  const onlineSounds = new Set((await withRetry('son', () => client.list(remotePath('son')))).map((entry) => entry.name));
+  // Le site gère lui-même les sons et renouvelle les liens : ce qui est en ligne fait foi, le registre du PC n'est qu'un secours.
+  const liveFile = path.join(stageDir, 'en-ligne.json');
+  const published = (await withRetry('racine', () => client.list(remoteRoot))).some((entry) => entry.name === 'catalog.json');
+  if (published) await withRetry('catalogue en ligne', () => client.downloadTo(liveFile, remotePath('catalog.json')));
+  const live = published ? (JSON.parse(await fs.readFile(liveFile, 'utf8')) as typeof catalog) : { items: [] };
+  await fs.rm(liveFile, { force: true });
+  const online = new Map(live.items.flatMap((item) => item.files).map((file) => [file.id, file]));
   const previousIds = new Map(Object.entries(catalog.moved).map(([from, to]) => [to, from]));
   for (const file of items.flatMap((item) => item.files)) {
-    const name = [file.id, previousIds.get(file.id)].map((id) => `${id}.m4a`).find((candidate) => onlineSounds.has(candidate));
-    if (name) file.audioUrl = `/son/${name}`;
+    const known = online.get(file.id) ?? online.get(previousIds.get(file.id) ?? '');
+    if (!known) continue;
+    file.audioUrl = known.audioUrl ?? null;
+    if (skipLinks && known.id === file.id && known.downloadUrl) file.downloadUrl = known.downloadUrl;
   }
   await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
   await upload(path.join(stageDir, 'catalog.json'), remotePath('catalog.json'));

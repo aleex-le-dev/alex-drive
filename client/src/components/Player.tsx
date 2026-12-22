@@ -39,6 +39,8 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
   const hideTimer = useRef(0);
   const lastSave = useRef(0);
   const pendingSeek = useRef<number | null>(null);
+  /** Nouveaux essais après un raté passager de la Freebox : vidéo, son. */
+  const retries = useRef({ video: 0, sound: 0, timer: 0 });
   const timeRef = useRef(0);
   const durationRef = useRef(0);
   const fileIdRef = useRef(fileId);
@@ -105,6 +107,8 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     setError(null);
     setWaiting(true);
     setSrc(url);
+    // Même adresse (bouton Réessayer) : React ne recharge pas la vidéo de lui-même.
+    if (videoRef.current?.error) videoRef.current.load();
   }, []);
 
   useEffect(() => {
@@ -125,9 +129,13 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
     const saved = getProgressMap()[fileId];
     const startAt = saved && saved.duration > 0 && saved.position > 15 && saved.position / saved.duration < 0.95 ? saved.position : 0;
 
+    retries.current = { video: 0, sound: 0, timer: 0 };
     start(startAt);
 
-    return () => persist(true);
+    return () => {
+      window.clearTimeout(retries.current.timer);
+      persist(true);
+    };
   }, [fileId, persist, start]);
 
   const poke = useCallback(() => {
@@ -290,7 +298,10 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
       if (check.start === null) check.start = video.currentTime;
       else if (video.currentTime - check.start > 2.5) {
         check.done = true;
-        if (!sideAudio && hasNoAudio(video)) setNoAudio(true);
+        if (!sideAudio && hasNoAudio(video)) {
+          if (aacUrl) setForceAac(true);
+          else setNoAudio(true);
+        }
       }
     }
     const audio = audioRef.current;
@@ -309,10 +320,29 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
 
   const onError = (): void => {
     if (!src) return;
+    if (retries.current.video < 2) {
+      retries.current.video++;
+      setWaiting(true);
+      retries.current.timer = window.setTimeout(() => start(pendingSeek.current ?? timeRef.current), 1500 * retries.current.video);
+      return;
+    }
     setWaiting(false);
     setError(
-      'Lecture impossible : le disque de la Freebox est peut-être déconnecté, ou ce format n’est pas lisible dans le navigateur. Réessayez plus tard ou utilisez « Télécharger ».'
+      'Lecture impossible : le disque de la Freebox est peut-être déconnecté, ou ce navigateur ne sait pas lire ce format. Essayez dans VLC.'
     );
+  };
+
+  const onSoundError = (): void => {
+    if (retries.current.sound >= 3) return;
+    retries.current.sound++;
+    window.setTimeout(() => {
+      const audio = audioRef.current;
+      const video = videoRef.current;
+      if (!audio || !video) return;
+      audio.load();
+      audio.currentTime = video.currentTime;
+      if (!video.paused) void audio.play().catch(() => undefined);
+    }, 1500 * retries.current.sound);
   };
 
   const onEnded = (): void => {
@@ -407,7 +437,7 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
         onDoubleClick={toggleFullscreen}
         className="h-full w-full bg-black object-contain"
       />
-      {sideAudio && <audio key={sideAudio} ref={audioRef} src={sideAudio} preload="auto" className="hidden" />}
+      {sideAudio && <audio key={sideAudio} ref={audioRef} src={sideAudio} onError={onSoundError} preload="auto" className="hidden" />}
 
       {waiting && !error && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
@@ -423,36 +453,8 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
         >
           <p className="text-sm font-semibold text-white">Pas de son dans le navigateur</p>
           <p className="mt-1 text-xs text-neutral-300">
-            {aacUrl
-              ? 'Le son d’origine est en Dolby, que cet appareil ne lit pas ici. Choisissez :'
-              : `Le son de ce fichier est en Dolby (AC3 / E-AC3), que le navigateur ne sait pas lire. VLC le lit parfaitement. ${vlcHint()}`}
+            {`Le son de ce fichier n’est pas encore converti. VLC le lit parfaitement. ${vlcHint()}`}
           </p>
-          {aacUrl ? (
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setForceAac(true);
-                  setNoAudio(false);
-                }}
-                className="rounded-xl bg-white px-4 py-2.5 text-left text-black transition hover:bg-white/85"
-              >
-                <span className="block text-sm font-semibold">Son normal ici</span>
-                <span className="block text-xs text-neutral-600">AAC stéréo, sans quitter le site</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  videoRef.current?.pause();
-                  openInVlc(src, `${item.title}${subtitle ? ` - ${subtitle}` : ''}`);
-                }}
-                className="rounded-xl bg-[#ff8800] px-4 py-2.5 text-left text-black transition hover:bg-[#ffa033]"
-              >
-                <span className="block text-sm font-semibold">VLC · Dolby 5.1</span>
-                <span className="block text-xs text-black/70">Son d’origine, application VLC</span>
-              </button>
-            </div>
-          ) : (
           <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
@@ -479,7 +481,6 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
               Continuer sans son
             </button>
           </div>
-          )}
         </motion.div>
       )}
 
@@ -495,6 +496,15 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
               >
                 Réessayer
               </button>
+              {src && (
+                <button
+                  type="button"
+                  onClick={() => openInVlc(src, `${item.title}${subtitle ? ` - ${subtitle}` : ''}`)}
+                  className="rounded bg-[#ff8800] px-5 py-2 font-semibold text-black hover:bg-[#ffa033]"
+                >
+                  Ouvrir dans VLC
+                </button>
+              )}
               <button type="button" onClick={onClose} className="rounded bg-neutral-700 px-5 py-2 font-semibold text-white hover:bg-neutral-600">
                 Fermer
               </button>

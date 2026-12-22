@@ -513,6 +513,8 @@ if (strpos($path, '/__api/') === 0) {
     require __DIR__ . '/ap-son.php';
     try {
       $result = as_handle($method, $_GET);
+      // À la maison, donc en Wi-Fi : la conversion peut démarrer toute seule, même sur iPhone.
+      if ($method === 'GET' && isset($result['pending'])) $result['home'] = ap_is_home($cfg);
       if ($result !== null) echo json_encode($result, JSON_UNESCAPED_UNICODE);
     } catch (Throwable $error) {
       http_response_code(502);

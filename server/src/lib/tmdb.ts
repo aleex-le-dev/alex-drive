@@ -58,6 +58,7 @@ interface SearchResult {
   release_date?: string;
   first_air_date?: string;
   popularity?: number;
+  vote_count?: number;
 }
 
 function pickBest(results: SearchResult[], title: string, year: number | null): SearchResult | null {
@@ -75,6 +76,8 @@ function pickBest(results: SearchResult[], title: string, year: number | null): 
     if (year && resultYear === year) score += 5;
     else if (year && Math.abs(resultYear - year) === 1) score += 2;
     score += Math.min((result.popularity ?? 0) / 50, 3);
+    // Un making-of ou un homonyme confidentiel ne passe pas devant le vrai film.
+    score += Math.log10(1 + (result.vote_count ?? 0)) * 1.5;
     if (score > bestScore) {
       bestScore = score;
       best = result;
@@ -111,6 +114,9 @@ function buildAttempts(title: string, year: number | null): Attempt[] {
     attempts.push({ query: clean, year: attemptYear, strict });
   };
 
+  // « Thor 1 (2011) » : le premier film d'une saga ne porte pas de numéro chez TMDB.
+  const unnumbered = title.replace(/\s+1$/, '');
+  if (year && unnumbered !== title) add(unnumbered, year, true);
   if (year) add(title, year, false);
   if (year) add(`${title} ${year}`, null, false);
   add(title, null, false);

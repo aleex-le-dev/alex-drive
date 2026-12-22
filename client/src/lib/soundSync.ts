@@ -13,14 +13,13 @@ const UPLOAD_BYTES = 4_000_000;
 /** Résumé donné par l'hébergeur (as_summary dans son.php). */
 export interface SoundSummary {
   queue: string[];
-  sounds: string[];
-  soundCount: number;
   added: string[];
   failed: string[];
 }
 
 interface SoundStore {
   summary: SoundSummary | null;
+  toStore: number;
   pending: number;
   title: string | null;
   step: string | null;
@@ -39,7 +38,7 @@ interface Progress {
   skips: number[];
 }
 
-let store: SoundStore = { summary: null, pending: 0, title: null, step: null, error: null };
+let store: SoundStore = { summary: null, toStore: 0, pending: 0, title: null, step: null, error: null };
 const listeners = new Set<() => void>();
 /** Identifiant de l'appareil, conservé : une page rechargée reprend sa propre conversion. */
 const who = ((): string => {
@@ -83,13 +82,6 @@ export function holdSound(): () => void {
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 async function whileFree(): Promise<void> {
   while (playing > 0) await wait(2000);
-}
-
-/** Plusieurs centaines de Mo par film : jamais tout seul en 4G, ni sur iPhone où la connexion est inconnue. */
-function canConvertAlone(): boolean {
-  const link = (navigator as Navigator & { connection?: { type?: string; saveData?: boolean } }).connection;
-  if (link) return link.type !== 'cellular' && !link.saveData;
-  return !/iphone|ipad|ipod|android|mobile/i.test(navigator.userAgent) && !(navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
 async function call(url: string, init: RequestInit = {}): Promise<Response> {
@@ -181,6 +173,10 @@ async function convert(id: string): Promise<void> {
 }
 
 interface Pending extends SoundSummary {
+  /** Connexion de la maison (Wi-Fi), reconnue par l'hébergeur. */
+  home: boolean;
+  /** Sons convertis pas encore rangés sur la Freebox. */
+  toStore: number;
   pending: number;
   next: { id: string; title: string } | null;
 }
@@ -189,21 +185,36 @@ export async function loadPendingSounds(): Promise<Pending | null> {
   const state = await call('')
     .then((response) => response.json() as Promise<Pending>)
     .catch(() => null);
-  if (state) update({ pending: state.pending, summary: state.queue ? state : null });
+  if (state) update({ toStore: state.toStore, pending: state.pending, summary: state.queue ? state : null });
   return state;
 }
 
-/** Convertit les sons manquants, un film après l'autre. */
+/** Range sur la Freebox les sons convertis. Un échec ne bloque rien : ils restent lisibles et repartent la fois suivante. */
+async function storeSounds(count: number): Promise<void> {
+  for (let left = count; left > 0; ) {
+    await whileFree();
+    update({ title: 'Rangement sur la Freebox', step: `${left} son${left > 1 ? 's' : ''}` });
+    const { toStore, id, audioUrl } = await post<{ toStore: number; id?: string; audioUrl?: string }>({ action: 'store' });
+    if (id && audioUrl) setAudioTrackUrl(id, audioUrl);
+    left = toStore;
+  }
+}
+
+/** Convertit les sons manquants, un film après l'autre, et les range avec les autres sur la Freebox. */
 export async function runSoundSync(): Promise<void> {
   if (running) return;
   running = true;
   update({ error: null });
   const lock = await navigator.wakeLock?.request('screen').catch(() => null);
   try {
-    for (let state = await loadPendingSounds(); state?.next; state = await loadPendingSounds()) {
+    let storeError: unknown = null;
+    for (let state = await loadPendingSounds(); state && (state.next || state.toStore > 0); state = await loadPendingSounds()) {
+      if (state.toStore > 0 && !storeError) await storeSounds(state.toStore).catch((error: unknown) => (storeError = error));
+      if (!state.next) break;
       update({ title: state.next.title, step: 'Préparation' });
       await convert(state.next.id);
     }
+    if (storeError) throw storeError;
   } catch (failure) {
     update({ error: failure instanceof Error ? failure.message : 'Conversion impossible' });
   } finally {
@@ -214,8 +225,8 @@ export async function runSoundSync(): Promise<void> {
   }
 }
 
-/** Après une synchro : conversion immédiate si la connexion s'y prête, sinon simple rappel dans Synchronisation. */
+/** Après une synchro : tout démarre seul en Wi-Fi à la maison ; ailleurs (plusieurs centaines de Mo par film), simple rappel. */
 export async function autoSound(): Promise<void> {
-  if (canConvertAlone()) await runSoundSync();
-  else await loadPendingSounds();
+  const state = await loadPendingSounds();
+  if (state?.home) await runSoundSync();
 }
