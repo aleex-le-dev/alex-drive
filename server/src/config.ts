@@ -74,6 +74,7 @@ export const config = {
   homeIps: list('HOME_IPS', ['auto']),
   vitrineSessionDays: int('VITRINE_SESSION_DAYS', 365),
   siteUrl: str('SITE_URL'),
+  cloudSync: bool('SYNC_HEBERGEUR', false),
   freeboxAppId: str('FREEBOX_APP_ID', 'alexflix.app'),
   ftpHost: str('FTP_HOST'),
   ftpPort: int('FTP_PORT', 21),

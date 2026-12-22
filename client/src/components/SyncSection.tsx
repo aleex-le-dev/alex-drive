@@ -21,6 +21,29 @@ interface SyncStatus {
   disk?: { state: 'ok' | 'absent' | 'unknown'; checkedAt: string };
 }
 
+/** Synchro directe par l'hébergeur (server/src/php/cloud.php), utilisée quand le PC est éteint. */
+interface CloudStatus {
+  enabled: boolean;
+  state?: 'idle' | 'running' | 'done' | 'failed';
+  total: number;
+  done: number;
+  addedNames: string[];
+  removedCount: number;
+  errors: string[];
+  finishedAt: string | null;
+}
+
+async function cloudCall<T>(action?: 'check' | 'start' | 'step'): Promise<T> {
+  const response = await fetch('/__api/cloud', {
+    cache: 'no-store',
+    credentials: 'include',
+    ...(action ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action }) } : {})
+  });
+  const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
+  if (!response.ok || !body) throw new Error(body?.error ?? `Erreur ${response.status}`);
+  return body;
+}
+
 /** Le PC signale sa présence toutes les 5 min : au-delà de 7 min sans nouvelles, il est sans doute éteint. */
 const OFFLINE_MS = 7 * 60 * 1000;
 
@@ -88,6 +111,9 @@ export function SyncSection() {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [pending, setPending] = useState<'sync' | 'check' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [cloud, setCloud] = useState<CloudStatus | null>(null);
+  const [cloudCheck, setCloudCheck] = useState<CheckResult | null>(null);
+  const [cloudBusy, setCloudBusy] = useState<'sync' | 'check' | null>(null);
 
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -97,8 +123,9 @@ export function SyncSection() {
       ]);
       if (statusResponse.ok) setStatus((await statusResponse.json()) as SyncStatus);
       if (requestResponse.ok) {
-        const request = (await requestResponse.json()) as { requestedAt?: string | null; kind?: string };
-        setPending(request.requestedAt ? (request.kind === 'check' ? 'check' : 'sync') : null);
+        const request = (await requestResponse.json()) as { requestedAt?: string | null; kind?: string; auto?: boolean };
+        // « auto » : complément (son, images HD) laissé au PC par la synchro directe, rien à attendre ici.
+        setPending(request.requestedAt && !request.auto ? (request.kind === 'check' ? 'check' : 'sync') : null);
       }
     } catch {
       // réessayé au prochain passage
@@ -111,7 +138,35 @@ export function SyncSection() {
     return () => window.clearInterval(timer);
   }, [load]);
 
+  useEffect(() => {
+    cloudCall<CloudStatus>().then(setCloud).catch(() => undefined);
+  }, []);
+
+  /** PC éteint : l'hébergeur travaille par étapes courtes, la page les enchaîne jusqu'à la fin. */
+  const runCloud = async (action: 'request' | 'check'): Promise<void> => {
+    setError(null);
+    setCloudBusy(action === 'check' ? 'check' : 'sync');
+    try {
+      if (action === 'check') {
+        setCloudCheck(await cloudCall<CheckResult>('check'));
+        return;
+      }
+      setCloudCheck(null);
+      let next = await cloudCall<CloudStatus>('start');
+      setCloud(next);
+      while (next.state === 'running') {
+        next = await cloudCall<CloudStatus>('step');
+        setCloud(next);
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Synchronisation impossible');
+    } finally {
+      setCloudBusy(null);
+    }
+  };
+
   const request = async (action: 'request' | 'check'): Promise<void> => {
+    if (direct) return runCloud(action);
     setError(null);
     try {
       const response = await fetch('/__api/sync', {
@@ -128,10 +183,11 @@ export function SyncSection() {
   };
 
   const online = Boolean(status && Date.now() - new Date(status.agentSeenAt).getTime() < OFFLINE_MS);
-  const running = status?.state === 'running' && online;
-  const checking = (status?.check?.state === 'running' && online) || pending === 'check';
-  const busy = running || pending === 'sync';
-  const check = status?.check;
+  const direct = !online && Boolean(cloud?.enabled);
+  const running = (status?.state === 'running' && online) || cloudBusy === 'sync';
+  const checking = (status?.check?.state === 'running' && online) || (pending === 'check' && !direct) || cloudBusy === 'check';
+  const busy = running || (pending === 'sync' && !direct);
+  const check = direct ? cloudCheck : status?.check;
 
   return (
     <section className="mt-4 rounded-xl bg-white/5 p-5 ring-1 ring-white/10">
@@ -140,22 +196,24 @@ export function SyncSection() {
         <h3 className="font-semibold text-white">Synchronisation de la bibliothèque</h3>
         <span
           className={`ml-auto inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-            online ? 'bg-emerald-500/15 text-emerald-400' : 'bg-white/10 text-neutral-400'
+            online || direct ? 'bg-emerald-500/15 text-emerald-400' : 'bg-white/10 text-neutral-400'
           }`}
         >
-          <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-400' : 'bg-neutral-400'}`} />
-          {online ? 'PC allumé' : 'PC éteint'}
+          <span className={`h-2 w-2 rounded-full ${online || direct ? 'bg-emerald-400' : 'bg-neutral-400'}`} />
+          {online ? 'PC allumé' : direct ? 'Synchro directe' : 'PC éteint'}
         </span>
       </div>
       <p className="mt-1 text-xs text-neutral-400">
-        Nouveaux films sur la Freebox, fichiers renommés ou déplacés : le PC scanne le disque, crée les liens et le son, puis met le site à jour.
+        {direct
+          ? 'PC éteint : le site interroge la Freebox lui-même et ajoute les nouveaux films. Le son Dolby sera converti au prochain allumage du PC.'
+          : 'Nouveaux films sur la Freebox, fichiers renommés ou déplacés : le PC scanne le disque, crée les liens et le son, puis met le site à jour.'}
       </p>
 
       <div className="mt-4 flex flex-wrap gap-2">
         <button
           type="button"
           onClick={() => void request('check')}
-          disabled={busy || checking || !online}
+          disabled={busy || checking || (!online && !direct)}
           className="inline-flex items-center gap-2 rounded-md bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {checking ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <FileSearch className="h-4 w-4" />}
@@ -164,7 +222,7 @@ export function SyncSection() {
         <button
           type="button"
           onClick={() => void request('request')}
-          disabled={busy || !online}
+          disabled={busy || checking || (!online && !direct)}
           className="inline-flex items-center gap-2 rounded-md bg-white px-4 py-2 text-sm font-semibold text-black transition hover:bg-white/85 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -235,10 +293,39 @@ export function SyncSection() {
           <CircleAlert className="h-4 w-4 shrink-0" /> Disque de la Freebox introuvable : rebranchez-le (lecture impossible en attendant).
         </p>
       )}
-      {!online && <p className="mt-2 text-xs text-amber-400">Allumez le PC (l'agent démarre avec Windows) pour lancer une synchronisation.</p>}
+      {direct && cloudBusy === 'sync' && (
+        <p className="mt-3 text-sm text-neutral-300">
+          {cloud && cloud.state === 'running' && cloud.total > 0 ? `${cloud.done} / ${cloud.total} vidéo(s) ajoutée(s)…` : 'Lecture du disque de la Freebox…'} Gardez cette page ouverte.
+        </p>
+      )}
+      {direct && !cloudBusy && cloud?.state === 'done' && (
+        <div className="mt-3 space-y-2 text-sm">
+          <p className="inline-flex items-center gap-1.5 text-emerald-400">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            {cloud.addedNames.length > 0 || cloud.removedCount > 0
+              ? `${cloud.addedNames.length} ajout(s), ${cloud.removedCount} retrait(s) ${ago(cloud.finishedAt)}`
+              : `Rien de nouveau sur la Freebox (${ago(cloud.finishedAt)})`}
+          </p>
+          {cloud.errors.map((line) => (
+            <p key={line} className="text-xs text-amber-400">
+              {line}
+            </p>
+          ))}
+          {(cloud.addedNames.length > 0 || cloud.removedCount > 0) && (
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="rounded-md bg-white/10 px-4 py-2 text-sm font-semibold text-white ring-1 ring-white/15 transition hover:bg-white/20"
+            >
+              Recharger le catalogue
+            </button>
+          )}
+        </div>
+      )}
+      {!online && !direct && <p className="mt-2 text-xs text-amber-400">Allumez le PC (l'agent démarre avec Windows) pour lancer une synchronisation.</p>}
       {error && <p className="mt-2 text-xs text-amber-400">{error}</p>}
 
-      {status && (
+      {status && !direct && (
         <div className="mt-4 space-y-1.5 text-sm">
           {running && (
             <p className="text-neutral-300">

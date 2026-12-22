@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from 'basic-ftp';
 import { config, PROJECT_ROOT, validateConfig } from './config.js';
-import { FreeboxClient } from './lib/freebox.js';
+import { FreeboxClient, toFreeboxPath } from './lib/freebox.js';
 import { imagesDir } from './lib/images.js';
 import { buildWebImages, fetchHdBackdrops, webImagesDir } from './lib/webp.js';
 import { loadAges } from './lib/ages.js';
@@ -11,7 +11,7 @@ import { idleStatus, Scanner } from './lib/scanner.js';
 import { ensurePeople } from './lib/people.js';
 import { CatalogStore } from './lib/store.js';
 import { errorMessage } from './lib/utils.js';
-import { configPhp, gatePhp, htaccess, resolveHomeIps, vitrineSecrets } from './lib/vitrine.js';
+import { cloudPhp, configPhp, gatePhp, htaccess, resolveHomeIps, vitrineSecrets } from './lib/vitrine.js';
 import type { ItemDTO } from './types.js';
 
 interface LinkRecord {
@@ -83,7 +83,8 @@ if (!skipLinks) {
           '          Freebox OS → Paramètres de la Freebox → Nom de domaine → Ajouter (ex : alexflix.freeboxos.fr), attendre le certificat, puis relancer le deploy.\n'
       );
     }
-    const remote = new Set((await freebox.listShareLinks()).map((link) => link.token));
+    const shareLinks = await freebox.listShareLinks();
+    const remote = new Set(shareLinks.map((link) => link.token));
     const now = Math.floor(Date.now() / 1000);
     const expire = config.freeboxLinkDays > 0 ? now + config.freeboxLinkDays * 86400 : 0;
     const renewMargin = Math.max(1, Math.min(30, Math.floor(config.freeboxLinkDays / 4))) * 86400;
@@ -91,6 +92,13 @@ if (!skipLinks) {
     let kept = 0;
     let failed = 0;
     let removed = 0;
+
+    // Liens déjà créés par la synchro directe de l'hébergeur : repris au lieu d'en créer un second.
+    const byPath = new Map(shareLinks.filter((link) => !link.expire || link.expire - now > renewMargin).map((link) => [link.path, link]));
+    for (const file of files) {
+      const existing = links[file.id] ? undefined : byPath.get(toFreeboxPath(`${config.freeboxMediaRoot}/${file.relPath}`));
+      if (existing) links[file.id] = { token: existing.token, url: freebox.publicUrl(existing), expire: existing.expire ?? 0, relPath: file.relPath };
+    }
 
     for (const [index, file] of files.entries()) {
       const previous = links[file.id];
@@ -201,6 +209,28 @@ await fs.writeFile(path.join(stageDir, 'ap-config.php'), configPhp(vitrineSecret
 await fs.writeFile(path.join(stageDir, 'gate.php'), gatePhp);
 await fs.writeFile(path.join(stageDir, '.htaccess'), htaccess);
 
+/** Synchro directe : adresse HTTPS de la Freebox reprise des liens publiés, jeton d'application déjà autorisé. */
+async function prepareCloudSync(): Promise<boolean> {
+  if (!config.cloudSync) return false;
+  const origins = Object.values(links).map((link) => new URL(link.url)).filter((url) => url.protocol === 'https:' && !url.hostname.endsWith('.fbxos.fr'));
+  const saved = JSON.parse(await fs.readFile(path.join(config.dataDir, 'freebox-app.json'), 'utf8').catch(() => '{}')) as { app_token?: string };
+  if (origins.length === 0 || !saved.app_token) {
+    console.warn('[deploy] Synchro directe non activée : il faut un domaine Freebox avec certificat valide et une autorisation Freebox (lancez deploy.bat complet).');
+    return false;
+  }
+  const lookups = Object.fromEntries(
+    Object.entries(store.data.lookups)
+      .filter(([, entry]) => entry.tmdbId !== null)
+      .map(([key, entry]) => [key, [entry.type ?? key.split('|')[0], entry.tmdbId]])
+  );
+  await fs.writeFile(path.join(stageDir, 'ap-cloud.php'), cloudPhp(origins[origins.length - 1].origin, saved.app_token));
+  await fs.writeFile(path.join(stageDir, '.ap-lookups.json'), JSON.stringify(lookups));
+  await fs.copyFile(new URL('./php/cloud.php', import.meta.url), path.join(stageDir, 'ap-cloud-lib.php'));
+  return true;
+}
+const cloudFiles = ['.ap-lookups.json', 'ap-cloud-lib.php', 'ap-cloud.php'];
+const cloudReady = await prepareCloudSync();
+
 const remoteRoot = config.ftpRemoteDir.replace(/\\/g, '/').replace(/\/+$/, '') || '/';
 const remotePath = (name = ''): string => path.posix.join(remoteRoot, name);
 
@@ -270,6 +300,13 @@ try {
 
   for (const name of ['ap-config.php', 'gate.php', '.htaccess']) await upload(path.join(stageDir, name), remotePath(name));
   log('Passerelle d’accès privée en place.');
+  if (cloudReady) {
+    for (const name of cloudFiles) await upload(path.join(stageDir, name), remotePath(name));
+    log('Synchro directe activée : le site peut se mettre à jour PC éteint.');
+  } else if (!config.cloudSync) {
+    // Option désactivée : le jeton Freebox ne reste pas chez l'hébergeur.
+    for (const name of cloudFiles) await withRetry(name, () => client.remove(remotePath(name), true));
+  }
 
   await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Interface');
   await syncDir(imagesDir, remotePath('images'), [...imageNames], 'Pochettes');

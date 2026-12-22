@@ -64,6 +64,15 @@ Double-cliquer sur **`deploy.bat`** : scan du disque, pochettes TMDB, liens Free
 
 Double-cliquer une fois sur **`installer-synchro.bat`** : l'agent (`server/src/sync-agent.ts`) démarre sans fenêtre à chaque ouverture de session Windows et exécute les demandes faites depuis la page Paramètres. Pour le retirer : supprimer « AlexFlix Sync.vbs » dans `shell:startup`.
 
+### Sans PC : la synchro directe
+
+Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, les mêmes boutons fonctionnent PC éteint : l'hébergeur interroge la Freebox à distance, reconnaît les nouveaux films via TMDB et met le catalogue à jour. PC allumé, c'est toujours l'agent qui travaille.
+
+- Il faut l'accès distant HTTPS de Freebox OS et un domaine avec certificat valide (déjà nécessaires pour la lecture).
+- Le son Dolby est converti au prochain allumage du PC, où une synchro complète se lance toute seule.
+- Le jeton Freebox et la clé TMDB sont alors stockés chez l'hébergeur (`ap-cloud.php`, jamais servi). Pour les retirer : `SYNC_HEBERGEUR=false` puis `deploy.bat`.
+- `deploy.ps1 -SiteSeul` republie le catalogue du PC : un film ajouté entre-temps par la synchro directe revient à la synchro suivante.
+
 ## ✦ Stack
 
 `React 19` · `Vite` · `Tailwind 4` · `Swiper` · `Framer Motion` · `Fastify 5` · `TypeScript` · `FFmpeg` · `API TMDB` · `API Freebox OS`

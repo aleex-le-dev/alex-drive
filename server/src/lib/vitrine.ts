@@ -75,6 +75,31 @@ return [
 `;
 }
 
+const phpString = (value: string): string => `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+
+/** Réglages de la synchro directe (SYNC_HEBERGEUR=true) : contient le jeton Freebox et la clé TMDB, jamais servi par le site. */
+export function cloudPhp(origin: string, appToken: string): string {
+  const list = (values: string[]): string => `[${values.map(phpString).join(', ')}]`;
+  return `<?php
+// AlexFlix — synchro directe (générée par npm run deploy, contient des secrets : ne pas publier ailleurs)
+return [
+  'origin' => ${phpString(origin)},
+  'app_id' => ${phpString(config.freeboxAppId)},
+  'app_token' => ${phpString(appToken)},
+  'media_root' => ${phpString(config.freeboxMediaRoot)},
+  'movies_dir' => ${phpString(config.moviesDir)},
+  'series_dir' => ${phpString(config.seriesDir)},
+  'extensions' => ${list(config.videoExtensions)},
+  'exclude' => ${list(config.scanExclude)},
+  'link_days' => ${config.freeboxLinkDays},
+  'tmdb_key' => ${phpString(config.tmdbApiKey)},
+  'tmdb_language' => ${phpString(config.tmdbLanguage)},
+  'tmdb_api' => 'https://api.themoviedb.org/3',
+  'tmdb_images' => 'https://image.tmdb.org/t/p',
+];
+`;
+}
+
 export const htaccess = String.raw`# AlexFlix — vitrine privée (générée par npm run deploy)
 Options -Indexes
 DirectoryIndex gate.php
@@ -87,7 +112,7 @@ DirectoryIndex gate.php
   RewriteRule ^gate\.php$ - [L]
   RewriteRule ^ gate.php [L,QSA]
 </IfModule>
-<FilesMatch "^(ap-config\.php|\.ap-attempts\.json|\.ap-state\.json|\.ap-sync\.json)$">
+<FilesMatch "^(ap-config\.php|ap-cloud\.php|ap-cloud-lib\.php|\.ap-.*)$">
   Require all denied
 </FilesMatch>
 `;
@@ -480,6 +505,31 @@ if (strpos($path, '/__api/') === 0) {
     echo '{"error":"Action inconnue"}';
     exit;
   }
+  // Synchro directe par l'hébergeur, PC éteint (server/src/php/cloud.php, option SYNC_HEBERGEUR).
+  if ($path === '/__api/cloud') {
+    if (!is_file(__DIR__ . '/ap-cloud.php') || !is_file(__DIR__ . '/ap-cloud-lib.php')) {
+      echo '{"enabled":false}';
+      exit;
+    }
+    $action = 'status';
+    if ($method === 'POST') {
+      if (stripos((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json') !== 0) {
+        http_response_code(400);
+        echo '{"error":"Requête invalide"}';
+        exit;
+      }
+      $body = json_decode((string)file_get_contents('php://input'), true);
+      $action = is_array($body) ? (string)($body['action'] ?? '') : '';
+    }
+    require __DIR__ . '/ap-cloud-lib.php';
+    try {
+      echo json_encode(apc_handle($action), JSON_UNESCAPED_UNICODE);
+    } catch (Throwable $error) {
+      http_response_code(502);
+      echo json_encode(['error' => $error->getMessage()], JSON_UNESCAPED_UNICODE);
+    }
+    exit;
+  }
   if ($path === '/__api/avatars' && $method === 'GET') {
     $files = (array)glob(__DIR__ . '/avatars/*.jpg');
     usort($files, function ($a, $b) { return (int)@filemtime((string)$b) <=> (int)@filemtime((string)$a); });
@@ -643,6 +693,12 @@ if (preg_match('/\.php$/i', $rel)) {
 }
 
 $target = realpath($root . $rel);
+// Titre ajouté par la synchro directe : pas encore de WebP (créé par le PC), on sert le JPEG d'origine.
+$fallback = false;
+if ($target === false && preg_match('#^/img/([a-z0-9-]+)(?:\.sm|\.hd)?\.webp$#', $rel, $match) === 1) {
+  $target = realpath($root . '/images/' . $match[1] . '.jpg');
+  $fallback = $target !== false;
+}
 if ($target === false || strpos($target, $root . DIRECTORY_SEPARATOR) !== 0 || !is_file($target)) {
   if (pathinfo($rel, PATHINFO_EXTENSION) !== '') {
     http_response_code(404);
@@ -673,6 +729,8 @@ header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
 header('Content-Length: ' . (string)filesize($target));
 if ($ext === 'html' || $ext === 'webmanifest' || basename($target) === 'catalog.json' || basename($target) === 'audio-status.json' || basename($target) === 'sync-status.json') {
   header('Cache-Control: private, no-cache');
+} elseif ($fallback) {
+  header('Cache-Control: private, max-age=3600');
 } elseif (strpos($rel, '/assets/') === 0) {
   header('Cache-Control: private, max-age=31536000, immutable');
 } else {
