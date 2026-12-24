@@ -3,6 +3,7 @@ import { Autoplay, Keyboard, Mousewheel } from 'swiper/modules';
 import { Info, Play, Star } from 'lucide-react';
 import 'swiper/css';
 import type { MediaItem } from '../types';
+import { getAccess } from '../lib/access';
 import { artUrl } from '../lib/api';
 import { formatRating, isUhd, itemMeta } from '../lib/format';
 import { SmoothImg } from './SmoothImg';
@@ -65,13 +66,15 @@ function HeroSlide({ item, active, onPlay, onInfo }: { item: MediaItem; active: 
           {item.overview || item.tagline}
         </p>
         <div className="mt-6 flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={() => onPlay(item)}
-            className="inline-flex items-center gap-2 rounded bg-white px-6 py-2.5 text-base font-semibold text-black transition hover:bg-white/80 md:px-8 md:text-lg"
-          >
-            <Play className="h-6 w-6 fill-current" /> Lecture
-          </button>
+          {getAccess().play && (
+            <button
+              type="button"
+              onClick={() => onPlay(item)}
+              className="inline-flex items-center gap-2 rounded bg-white px-6 py-2.5 text-base font-semibold text-black transition hover:bg-white/80 md:px-8 md:text-lg"
+            >
+              <Play className="h-6 w-6 fill-current" /> Lecture
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onInfo(item)}

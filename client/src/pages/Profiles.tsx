@@ -6,7 +6,8 @@ import { api } from '../lib/api';
 import { Logo } from '../components/Logo';
 import { ImageCropper } from '../components/ImageCropper';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { AVATARS, deleteAvatar, listAvatars, MAX_PROFILES, newProfileId, uploadAvatar } from '../lib/profiles';
+import { getAccess } from '../lib/access';
+import { AVATARS, deleteAvatar, deleteMember, listAvatars, listMembers, MAX_PROFILES, newProfileId, uploadAvatar, type OutsideMember } from '../lib/profiles';
 
 interface Props {
   profiles: Profile[];
@@ -22,7 +23,13 @@ const OUTLINE_BUTTON =
   'border border-neutral-500 px-6 py-2 text-sm uppercase tracking-[0.2em] text-neutral-400 transition hover:border-white hover:text-white md:text-base';
 
 export function Profiles({ profiles, startManaging = false, onSelect, onChange, onAvatarRemoved }: Props) {
-  const [managing, setManaging] = useState(startManaging);
+  const access = getAccess();
+  const [managing, setManaging] = useState(startManaging && access.manage);
+  /** Invité à la maison : le code est demandé avant de modifier quoi que ce soit. */
+  const withCode = (action: () => void): void => {
+    if (access.manage) action();
+    else window.location.assign('/__code');
+  };
   const [editing, setEditing] = useState<Editing>(null);
 
   return (
@@ -89,10 +96,10 @@ export function Profiles({ profiles, startManaging = false, onSelect, onChange, 
                   </span>
                 </button>
               ))}
-              {profiles.length < MAX_PROFILES && (
+              {profiles.length < MAX_PROFILES && !access.member && (
                 <button
                   type="button"
-                  onClick={() => setEditing({ mode: 'new' })}
+                  onClick={() => withCode(() => setEditing({ mode: 'new' }))}
                   className="group flex w-28 flex-col items-center gap-3 outline-hidden md:w-40"
                 >
                   <span className="grid h-28 w-28 place-items-center rounded-md transition group-hover:bg-white group-focus-visible:bg-white md:h-40 md:w-40">
@@ -104,15 +111,59 @@ export function Profiles({ profiles, startManaging = false, onSelect, onChange, 
             </div>
             <button
               type="button"
-              onClick={() => setManaging((value) => !value)}
+              onClick={() => withCode(() => setManaging((value) => !value))}
               className={`mt-14 ${managing ? 'bg-white px-6 py-2 text-sm font-semibold uppercase tracking-[0.2em] text-black hover:bg-ap-red hover:text-white md:text-base' : OUTLINE_BUTTON}`}
             >
               {managing ? 'Terminé' : 'Gérer les profils'}
             </button>
+            {__VITRINE__ && managing && !access.member && <OutsideMembers />}
           </motion.main>
         )}
       </AnimatePresence>
     </div>
+  );
+}
+
+/** Espaces créés par des personnes de l'extérieur : la maison peut les supprimer. */
+function OutsideMembers() {
+  const [members, setMembers] = useState<OutsideMember[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    listMembers()
+      .then(setMembers)
+      .catch(() => setError('Impossible de charger les espaces extérieurs.'));
+  }, []);
+
+  const remove = async (member: OutsideMember): Promise<void> => {
+    if (!window.confirm(`Supprimer l’espace « ${member.name} » et sa liste ?`)) return;
+    try {
+      await deleteMember(member.id);
+      setMembers((list) => list.filter((item) => item.id !== member.id));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Suppression impossible');
+    }
+  };
+
+  if (members.length === 0 && !error) return null;
+  return (
+    <section className="mt-14 w-full max-w-md">
+      <h2 className="text-xl font-medium text-white">Espaces créés à l’extérieur</h2>
+      {error && <p className="mt-3 text-sm text-[#e87c03]">{error}</p>}
+      <ul className="mt-3 divide-y divide-white/10 border-y border-white/10">
+        {members.map((member) => (
+          <li key={member.id} className="flex items-center gap-3 py-3">
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-white">{member.name}</span>
+              <span className="block text-sm text-neutral-400">Créé le {new Date(member.created * 1000).toLocaleDateString('fr-FR')}</span>
+            </span>
+            <button type="button" onClick={() => void remove(member)} className="rounded px-3 py-2 text-sm text-neutral-300 hover:bg-white/10 hover:text-white">
+              Supprimer
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -160,6 +211,7 @@ function ProfileEditor({ editing, canDelete, onCancel, onSave, onDelete, onAvata
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const member = getAccess().member;
   const isCustom = !AVATARS.includes(avatar as AvatarId);
 
   const [cropFile, setCropFile] = useState<File | null>(null);
@@ -168,7 +220,7 @@ function ProfileEditor({ editing, canDelete, onCancel, onSave, onDelete, onAvata
 
   useEffect(() => {
     let cancelled = false;
-    void listAvatars().then((list) => {
+    if (!member) void listAvatars().then((list) => {
       if (!cancelled) setGallery(list);
     });
     api
@@ -285,16 +337,18 @@ function ProfileEditor({ editing, canDelete, onCancel, onSave, onDelete, onAvata
                 className="hidden"
                 onChange={(event) => pickImage(event.target.files?.[0])}
               />
-              <button
-                type="button"
-                onClick={() => fileRef.current?.click()}
-                disabled={uploading}
-                aria-label="Importer une image"
-                title="Importer une image"
-                className="grid h-14 w-14 place-items-center rounded border-2 border-dashed border-neutral-500 text-neutral-300 transition hover:border-white hover:text-white disabled:opacity-60"
-              >
-                {uploading ? <LoaderCircle className="h-6 w-6 animate-spin" /> : <Upload className="h-6 w-6" />}
-              </button>
+              {!member && (
+                <button
+                  type="button"
+                  onClick={() => fileRef.current?.click()}
+                  disabled={uploading}
+                  aria-label="Importer une image"
+                  title="Importer une image"
+                  className="grid h-14 w-14 place-items-center rounded border-2 border-dashed border-neutral-500 text-neutral-300 transition hover:border-white hover:text-white disabled:opacity-60"
+                >
+                  {uploading ? <LoaderCircle className="h-6 w-6 animate-spin" /> : <Upload className="h-6 w-6" />}
+                </button>
+              )}
               {isCustom && !gallery.includes(avatar) && !avatar.startsWith('film:') && (
                 <AvatarChoice avatar={avatar} selected onPick={setAvatar} />
               )}

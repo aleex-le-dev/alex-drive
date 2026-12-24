@@ -1,4 +1,5 @@
 import type { AvatarId, Profile } from '../types';
+import { setAccess, type Access } from './access';
 import { clearProfileData, hydrateProfile, readProfileData, setActiveProfile, setSyncHandlers, type ProgressEntry } from './storage';
 
 /**
@@ -19,6 +20,7 @@ const LEGACY_SELECTED_KEY = 'alexprime:profile';
 
 interface RemoteState {
   profiles?: Profile[];
+  access?: Access;
   data?: Record<string, { favorites?: string[]; progress?: Record<string, ProgressEntry> }> | unknown[];
 }
 
@@ -97,6 +99,7 @@ export async function loadProfiles(): Promise<Profile[]> {
       const response = await fetch('/__api/state', { cache: 'no-store', credentials: 'include' });
       if (response.ok) {
         remoteState = (await response.json()) as RemoteState;
+        setAccess(remoteState.access);
         const list = remoteState.profiles?.length ? remoteState.profiles : DEFAULT_PROFILES;
         writeLocalProfiles(list);
         return list;
@@ -207,6 +210,22 @@ export async function deleteAvatar(avatar: string): Promise<void> {
   if (!REMOTE) return;
   await post('/__api/avatar-delete', { avatar });
 }
+
+export interface OutsideMember {
+  id: string;
+  name: string;
+  created: number;
+}
+
+/** Espaces créés depuis l'extérieur (visibles avec le code de la maison). */
+export async function listMembers(): Promise<OutsideMember[]> {
+  if (!REMOTE) return [];
+  const response = await fetch('/__api/members', { cache: 'no-store', credentials: 'include' });
+  if (!response.ok) throw new Error(`Erreur ${response.status}`);
+  return ((await response.json()) as { members?: OutsideMember[] }).members ?? [];
+}
+
+export const deleteMember = (id: string): Promise<void> => post('/__api/member-delete', { id });
 
 export function newProfileId(name: string): string {
   const slug = name

@@ -111,3 +111,8 @@ export const setAudioTrackUrl = (fileId: string, url: string): void => void audi
 
 export const downloadUrl = (file: MediaFileDTO): string | null =>
   VITRINE ? (file.downloadUrl ?? null) : `/api/stream/${encodeURIComponent(file.id)}?download=1`;
+
+export function openDownload(file: MediaFileDTO): void {
+  const url = downloadUrl(file);
+  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+}

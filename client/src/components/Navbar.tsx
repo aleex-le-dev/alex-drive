@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown, LoaderCircle, LogOut, Pencil, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { getAccess } from '../lib/access';
 import type { Profile, ScanStatus, Tab } from '../types';
 import { ProfileAvatar } from './ProfileAvatar';
 import { useClickOutside } from '../hooks/useClickOutside';
@@ -152,18 +153,20 @@ export function Navbar({ profile, profiles, onSwitchProfile, onManageProfiles, o
                     }}
                     className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
                   >
-                    <Pencil className="h-4 w-4" /> Gérer les profils
+                    <Pencil className="h-4 w-4" /> {getAccess().member ? 'Modifier mon espace' : 'Gérer les profils'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenSettings();
-                    }}
-                    className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
-                  >
-                    <RefreshCw className="h-4 w-4" /> Synchronisation
-                  </button>
+                  {!getAccess().member && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
+                    >
+                      <RefreshCw className="h-4 w-4" /> Synchronisation
+                    </button>
+                  )}
                   <div className="my-1 h-px bg-white/10" />
                   {__VITRINE__ ? null : (
                   <>

@@ -2,6 +2,7 @@ import { memo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'rea
 import { motion } from 'framer-motion';
 import { Check, Play, Plus, Star, X } from 'lucide-react';
 import type { MediaItem } from '../types';
+import { getAccess } from '../lib/access';
 import { artUrl } from '../lib/api';
 import { hideAmbient, showAmbient } from '../lib/ambient';
 import { formatRating, isRecent, isUhd, itemMeta } from '../lib/format';
@@ -162,14 +163,16 @@ export const MediaCard = memo(function MediaCard({
         >
           {wide && <p className="mb-2 line-clamp-2 font-display text-2xl leading-none text-white drop-shadow-lg xl:text-3xl">{item.title}</p>}
           <div className="mb-2 flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label={`Lire ${item.title}`}
-              onClick={stop(() => onPlay(item))}
-              className="grid h-8 w-8 place-items-center rounded-full bg-white text-black transition hover:bg-neutral-300"
-            >
-              <Play className="h-4 w-4 fill-current" />
-            </button>
+            {getAccess().play && (
+              <button
+                type="button"
+                aria-label={`Lire ${item.title}`}
+                onClick={stop(() => onPlay(item))}
+                className="grid h-8 w-8 place-items-center rounded-full bg-white text-black transition hover:bg-neutral-300"
+              >
+                <Play className="h-4 w-4 fill-current" />
+              </button>
+            )}
             <button
               type="button"
               aria-label={isFavorite ? 'Retirer de Ma liste' : 'Ajouter à Ma liste'}

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { motion, useDragControls } from 'framer-motion';
 import { Check, Clapperboard, Download, ImageOff, ListX, Play, Plus, Star, X } from 'lucide-react';
 import type { MediaFileDTO, MediaItem, MediaType } from '../types';
-import { api, artUrl, downloadUrl } from '../lib/api';
+import { getAccess } from '../lib/access';
+import { api, artUrl, downloadUrl, openDownload } from '../lib/api';
 import { lockScroll } from '../lib/scrollLock';
 
 function DownloadLink({ file, label, className }: { file: MediaFileDTO; label?: string; className: string }) {
@@ -79,6 +80,8 @@ export function DetailModal({
   const resumeId = resumeFileId(item, progress);
   const resumeFile = item.files.find((file) => file.id === resumeId);
   const resuming = Boolean(last && resumeId === last.fileId && progressRatio(last) > 0.01);
+
+  const playOrDownload = (file: MediaFileDTO): void => (getAccess().play ? onPlay(item, file.id) : openDownload(file));
 
   useEffect(() => {
     setShowTrailer(false);
@@ -282,16 +285,18 @@ export function DetailModal({
                 </h2>
                 {item.tagline && <p className="mt-2 max-w-xl text-sm italic text-neutral-300">{item.tagline}</p>}
                 <div className="mt-5 flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={!resumeId}
-                    onClick={() => onPlay(item, resumeId)}
-                    className="inline-flex items-center gap-2 rounded bg-white px-6 py-2 text-base font-semibold text-black transition hover:bg-white/80 disabled:opacity-50"
-                  >
-                    <Play className="h-5 w-5 fill-current" />
-                    {resuming ? 'Reprendre' : 'Lecture'}
-                    {item.type === 'tv' && resumeFile && <span className="text-sm font-normal">{episodeLabel(resumeFile)}</span>}
-                  </button>
+                  {getAccess().play && (
+                    <button
+                      type="button"
+                      disabled={!resumeId}
+                      onClick={() => onPlay(item, resumeId)}
+                      className="inline-flex items-center gap-2 rounded bg-white px-6 py-2 text-base font-semibold text-black transition hover:bg-white/80 disabled:opacity-50"
+                    >
+                      <Play className="h-5 w-5 fill-current" />
+                      {resuming ? 'Reprendre' : 'Lecture'}
+                      {item.type === 'tv' && resumeFile && <span className="text-sm font-normal">{episodeLabel(resumeFile)}</span>}
+                    </button>
+                  )}
                   {resumeFile && (
                     <DownloadLink
                       file={resumeFile}
@@ -484,7 +489,7 @@ export function DetailModal({
                     {/* Mobile : vignette + titre complet, résumé en dessous sur toute la largeur ; toucher = lecture. */}
                     <button
                       type="button"
-                      onClick={() => onPlay(item, file.id)}
+                      onClick={() => playOrDownload(file)}
                       className={`group/ep block min-w-0 flex-1 rounded-md px-2 py-4 text-left transition hover:bg-white/5 ${
                         file.id === resumeId ? 'bg-white/[0.04]' : ''
                       }`}
@@ -495,7 +500,7 @@ export function DetailModal({
                           {still && <SmoothImg src={still} alt="" loading="lazy" className="h-full w-full object-cover" />}
                           <span className="absolute inset-0 grid place-items-center bg-black/30 transition md:bg-black/40 md:opacity-0 md:group-hover/ep:opacity-100">
                             <span className="grid h-9 w-9 place-items-center rounded-full border-2 border-white bg-black/50">
-                              <Play className="h-4 w-4 fill-current" />
+                              {getAccess().play ? <Play className="h-4 w-4 fill-current" /> : <Download className="h-4 w-4" />}
                             </span>
                           </span>
                           {ratio > 0 && (
@@ -536,10 +541,10 @@ export function DetailModal({
                 <li key={file.id} className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => onPlay(item, file.id)}
+                    onClick={() => playOrDownload(file)}
                     className="flex min-w-0 flex-1 items-center gap-3 rounded bg-white/5 px-4 py-3 text-left text-sm hover:bg-white/10"
                   >
-                    <Play className="h-4 w-4 shrink-0 fill-current" />
+                    {getAccess().play ? <Play className="h-4 w-4 shrink-0 fill-current" /> : <Download className="h-4 w-4 shrink-0" />}
                     <span className="min-w-0 flex-1 truncate text-neutral-200">{file.name}</span>
                     <span className="shrink-0 text-neutral-400">{formatSize(file.size)}</span>
                   </button>

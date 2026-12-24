@@ -38,7 +38,8 @@
 
 ## ✦ L'expérience
 
-- **Qui est-ce ?** : écran de profils, accès direct depuis la maison, code PIN à distance, **profil enfant** (animation et films familiaux uniquement)
+- **Qui est-ce ?** : écran de profils, accès direct depuis la maison (invités compris), code PIN à distance, **profil enfant** (animation et films familiaux uniquement)
+- **Espaces extérieurs** : hors de la maison, un visiteur crée son propre espace (nom + mot de passe), ne voit pas les profils de la maison et peut télécharger, sans bouton Lecture
 - **Bannière plein écran** qui défile toute seule, rangées horizontales fluides (souris, tactile, pavé tactile)
 - **Catégories = tes dossiers** : ton rangement sur le disque devient le catalogue, sagas rangées dans l'ordre, séries détectées via TMDB
 - **Fiches complètes** : affiches HD (WebP), synopsis, casting cliquable, bandes-annonces sans interface YouTube, épisodes par saison
@@ -95,7 +96,9 @@ Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, le site se met à 
 
 ## ✦ Sécurité
 
-Aucun identifiant dans le dépôt : tout est dans `.env` et `data/` (ignorés par Git). Site non indexé, HTTPS forcé, PIN limité en tentatives.
+Aucun identifiant dans le dépôt : tout est dans `.env` et `data/` (ignorés par Git). Site non indexé, HTTPS forcé, PIN et mots de passe limités en tentatives.
+
+Les espaces extérieurs sont dans `.ap-membres.json`, chez l'hébergeur, à part des profils de la maison ; « Gérer les profils » permet de les supprimer. Les vidéos restent servies par des liens de partage Freebox : une personne qui a un lien peut l'ouvrir, dans VLC par exemple, jusqu'à son expiration.
 
 ---
 
