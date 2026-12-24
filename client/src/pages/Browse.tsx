@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { AnimatePresence } from 'framer-motion';
 import { FolderSearch, RefreshCw } from 'lucide-react';
 import type { MediaItem, Profile, RowFilter, ScanStatus, Tab } from '../types';
+import { getAccess } from '../lib/access';
 import { api } from '../lib/api';
 import { buildRows, facetsOf, filterItems, groupSagas, itemProgress, kidsAllowed, pickFeatured, progressRatio, rankByRating, resumeFileId, sortSearchResults, TOP_CATEGORY } from '../lib/catalog';
 import { getProgressMap, removeFromContinue, toggleFavorite } from '../lib/storage';
@@ -160,6 +161,7 @@ export function Browse({ profile, profiles, onSwitchProfile, onManageProfiles, o
   const closeItem = useCallback(() => setSelectedId(null), []);
 
   const play = useCallback((item: MediaItem, fileId?: string) => {
+    if (!getAccess().play) return;
     const target = fileId ?? resumeFileId(item, getProgressMap());
     if (!target) return;
     // Mobile : plein écran + paysage dès le toucher sur « Lecture » (demandé pendant le geste, sinon refusé).

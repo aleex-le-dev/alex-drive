@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { motion, useDragControls } from 'framer-motion';
 import { Check, Clapperboard, Download, Play, Plus, Star, X } from 'lucide-react';
 import type { MediaItem } from '../types';
-import { artUrl, downloadUrl } from '../lib/api';
+import { getAccess } from '../lib/access';
+import { artUrl, downloadUrl, openDownload } from '../lib/api';
 import { formatRating, isUhd, itemMeta } from '../lib/format';
 import { getProgressMap } from '../lib/storage';
 import { lockScroll } from '../lib/scrollLock';
@@ -132,13 +133,15 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
           {item.overview && <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-neutral-200">{item.overview}</p>}
 
           <div className="mt-4 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => onPlay(item)}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-white py-3 text-base font-semibold text-black active:scale-[0.98]"
-            >
-              <Play className="h-5 w-5 fill-current" /> {progress > 0.01 && progress < 0.95 ? 'Reprendre' : 'Lecture'}
-            </button>
+            {getAccess().play && (
+              <button
+                type="button"
+                onClick={() => onPlay(item)}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-white py-3 text-base font-semibold text-black active:scale-[0.98]"
+              >
+                <Play className="h-5 w-5 fill-current" /> {progress > 0.01 && progress < 0.95 ? 'Reprendre' : 'Lecture'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onToggleFavorite(item.id)}
@@ -208,11 +211,15 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                   const ratio = entry && entry.duration > 0 ? Math.min(1, entry.position / entry.duration) : 0;
                   return (
                     <li key={file.id}>
-                      <button type="button" onClick={() => onPlay(item, file.id)} className="flex w-full items-center gap-3 text-left active:opacity-70">
+                      <button type="button" onClick={() => (getAccess().play ? onPlay(item, file.id) : openDownload(file))} className="flex w-full items-center gap-3 text-left active:opacity-70">
                         <span className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-md bg-neutral-800">
                           {still && <SmoothImg src={still} alt="" loading="lazy" className="h-full w-full object-cover" />}
                           <span className="absolute inset-0 grid place-items-center bg-black/25">
-                            <Play className="h-6 w-6 fill-white text-white drop-shadow" />
+                            {getAccess().play ? (
+                              <Play className="h-6 w-6 fill-white text-white drop-shadow" />
+                            ) : (
+                              <Download className="h-6 w-6 text-white drop-shadow" />
+                            )}
                           </span>
                           {ratio > 0.01 && (
                             <span className="absolute inset-x-1 bottom-1 h-1 overflow-hidden rounded bg-white/25">

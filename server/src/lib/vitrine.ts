@@ -36,6 +36,7 @@ function ipv6Prefix60(ip: string): string | null {
 export async function resolveHomeIps(): Promise<string[]> {
   const rules = new Set<string>();
   for (const entry of config.homeIps) {
+    if (entry.toLowerCase() === 'aucune') continue;
     if (entry.toLowerCase() !== 'auto') {
       rules.add(entry);
       continue;
@@ -124,6 +125,8 @@ declare(strict_types=1);
 $cfg = require __DIR__ . '/ap-config.php';
 $root = realpath(__DIR__);
 $cookie = 'ap_vitrine';
+const AP_MEMBER_COOKIE = 'ap_membre';
+const AP_MAX_MEMBERS = 100;
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
   || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
   || ((string)($_SERVER['SERVER_PORT'] ?? '') === '443');
@@ -147,6 +150,105 @@ function ap_is_authed(array $cfg, string $cookie): bool
   [$exp, $sig] = explode('.', $value, 2);
   if (!preg_match('/^\d+$/', $exp) || (int)$exp < time()) return false;
   return hash_equals(ap_sign((int)$exp, $cfg['secret']), $sig);
+}
+
+/* Espaces créés depuis l'extérieur : comptes séparés des profils de la maison, dans leur propre fichier. */
+function ap_members_file(): string
+{
+  return __DIR__ . '/.ap-membres.json';
+}
+
+function ap_members_read(): array
+{
+  $raw = is_file(ap_members_file()) ? @file_get_contents(ap_members_file()) : false;
+  $members = $raw ? json_decode((string)$raw, true) : null;
+  return is_array($members) ? $members : [];
+}
+
+/** Lecture + écriture sous verrou ; $mutate renvoie null pour ne rien changer. */
+function ap_json_update(string $file, callable $mutate): void
+{
+  $handle = fopen($file, 'c+');
+  if ($handle === false) {
+    http_response_code(500);
+    echo '{"error":"Stockage indisponible"}';
+    exit;
+  }
+  flock($handle, LOCK_EX);
+  $raw = stream_get_contents($handle);
+  $data = $raw ? json_decode((string)$raw, true) : null;
+  $next = $mutate(is_array($data) ? $data : []);
+  $json = $next === null ? false : json_encode($next, JSON_UNESCAPED_UNICODE);
+  if ($json !== false) {
+    ftruncate($handle, 0);
+    rewind($handle);
+    fwrite($handle, $json);
+    fflush($handle);
+  }
+  flock($handle, LOCK_UN);
+  fclose($handle);
+}
+
+function ap_member_sign(string $id, int $exp, array $member, string $secret): string
+{
+  return hash_hmac('sha256', 'membre|' . $id . '|' . $exp . '|' . $member['hash'], $secret);
+}
+
+function ap_member_grant(array $cfg, string $id, array $member, bool $https): void
+{
+  $exp = time() + (int)$cfg['days'] * 86400;
+  ap_set_cookie(AP_MEMBER_COOKIE, $id . '.' . $exp . '.' . ap_member_sign($id, $exp, $member, $cfg['secret']), $exp, $https);
+}
+
+/** Identifiant de l'espace extérieur connecté sur cet appareil, ou null. */
+function ap_member_id(array $cfg): ?string
+{
+  $value = $_COOKIE[AP_MEMBER_COOKIE] ?? '';
+  if (!is_string($value) || preg_match('/^(m-[a-f0-9]{16})\.(\d{1,12})\.([a-f0-9]{64})$/', $value, $match) !== 1) return null;
+  if ((int)$match[2] < time()) return null;
+  $member = ap_members_read()[$match[1]] ?? null;
+  if (!is_array($member)) return null;
+  return hash_equals(ap_member_sign($match[1], (int)$match[2], $member, $cfg['secret']), $match[3]) ? $match[1] : null;
+}
+
+function ap_clean_name($input): string
+{
+  return trim((string)preg_replace('/\s+/u', ' ', is_string($input) ? $input : ''));
+}
+
+function ap_name_key(string $name): string
+{
+  return mb_strtolower($name, 'UTF-8');
+}
+
+/**
+ * Compte un essai sous verrou et dit s'il est permis. Compté avant la vérification du code :
+ * des essais envoyés en même temps ne contournent pas la limite.
+ */
+function ap_attempt(string $key, int $max, int $window): bool
+{
+  $allowed = false;
+  ap_json_update(__DIR__ . '/.ap-attempts.json', function (array $attempts) use ($key, $max, $window, &$allowed): array {
+    $now = time();
+    foreach ($attempts as $name => $entry) {
+      if (!is_array($entry) || ($entry['reset'] ?? 0) < $now) unset($attempts[$name]);
+    }
+    $entry = $attempts[$key] ?? ['count' => 0, 'reset' => $now + $window];
+    $allowed = $entry['count'] < $max;
+    if ($allowed) $entry['count']++;
+    $attempts[$key] = $entry;
+    return $attempts;
+  });
+  return $allowed;
+}
+
+/** Code juste : les essais comptés ne pénalisent pas la suite. */
+function ap_attempt_clear(array $keys): void
+{
+  ap_json_update(__DIR__ . '/.ap-attempts.json', function (array $attempts) use ($keys): array {
+    foreach ($keys as $key) unset($attempts[$key]);
+    return $attempts;
+  });
 }
 
 function ap_ip_match(string $ip, string $rule): bool
@@ -180,7 +282,6 @@ function ap_set_cookie(string $name, string $value, int $expires, bool $https): 
 }
 
 const AP_AVATARS = ['bounty', 'red', 'blue', 'yellow', 'green', 'purple', 'pink'];
-const AP_COLORS = ['red' => '#e50914', 'blue' => '#2f6fde', 'yellow' => '#f5b301', 'green' => '#1ea35b', 'purple' => '#7b3fe4', 'pink' => '#e0469a'];
 
 function ap_default_state(): array
 {
@@ -245,46 +346,35 @@ function ap_clean_profiles($input): ?array
   return $out;
 }
 
-function ap_avatar(string $avatar): string
-{
-  if ($avatar === 'bounty') return '<img src="/avatar.jpg" alt="" draggable="false">';
-  if (preg_match('/^custom:([a-f0-9]{16})$/', $avatar, $match) === 1) return '<img src="/avatars/' . $match[1] . '.jpg" alt="" draggable="false">';
-  if (preg_match('/^film:([a-z0-9-]+\.jpg)$/', $avatar, $match) === 1) return '<img src="/images/' . $match[1] . '" alt="" draggable="false" style="object-position:50% 18%">';
-  $color = AP_COLORS[$avatar] ?? AP_COLORS['red'];
-  return '<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="' . $color . '"/><circle cx="34" cy="40" r="6" fill="#fff"/><circle cx="66" cy="40" r="6" fill="#fff"/><path d="M28 62 Q50 82 72 62" stroke="#fff" stroke-width="6" stroke-linecap="round" fill="none"/></svg>';
-}
-
-function ap_grant(array $cfg, string $cookie, bool $https, string $profile = ''): void
+function ap_grant(array $cfg, string $cookie, bool $https): void
 {
   $exp = time() + (int)$cfg['days'] * 86400;
   ap_set_cookie($cookie, $exp . '.' . ap_sign($exp, $cfg['secret']), $exp, $https);
-  $known = array_column(ap_state_read()['profiles'], 'id');
-  $target = in_array($profile, $known, true) ? '/?profil=' . rawurlencode($profile) : '/';
-  header('Location: ' . $target, true, 302);
+  ap_set_cookie(AP_MEMBER_COOKIE, '', time() - 3600, $https);
+  header('Location: /', true, 302);
   exit;
 }
 
-function ap_login_page(array $cfg, ?string $error, int $status): void
+/** Page d'entrée. $view : connexion, creation (espaces extérieurs) ou maison (code PIN). Ne montre aucun profil. */
+function ap_login_page(array $cfg, ?string $error, int $status, string $view = 'connexion'): void
 {
   http_response_code($status);
   header('Content-Type: text/html; charset=utf-8');
   header('Cache-Control: no-store');
   $message = $error !== null ? htmlspecialchars($error, ENT_QUOTES, 'UTF-8') : '';
-  $open = $error !== null ? ' open' : '';
-  $shake = $error !== null ? ' shake' : '';
+  $home = $view === 'maison';
+  $open = $home ? ' open' : '';
+  $shake = $home && $error !== null ? ' shake' : '';
+  $pinError = $home ? $message : '';
+  $formError = $home ? '' : $message;
+  $creating = $view === 'creation';
+  $loginHidden = $creating ? ' hidden' : '';
+  $createHidden = $creating ? '' : ' hidden';
+  $name = htmlspecialchars(mb_substr(ap_clean_name($_POST['nom'] ?? ''), 0, 20), ENT_QUOTES, 'UTF-8');
   $length = max(4, min(6, (int)($cfg['pin_length'] ?? 4)));
   $boxes = '';
   for ($i = 1; $i <= $length; $i++) {
     $boxes .= '<input class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Chiffre ' . $i . '">';
-  }
-  $tiles = '';
-  $selected = htmlspecialchars((string)($_POST['profil'] ?? ''), ENT_QUOTES, 'UTF-8');
-  foreach (ap_state_read()['profiles'] as $index => $profile) {
-    $id = htmlspecialchars((string)$profile['id'], ENT_QUOTES, 'UTF-8');
-    $name = htmlspecialchars((string)$profile['name'], ENT_QUOTES, 'UTF-8');
-    $focus = $index === 0 ? ' autofocus' : '';
-    $tiles .= '<button class="profile" type="button" data-id="' . $id . '"' . $focus . '><span class="avatar">' . ap_avatar((string)$profile['avatar'])
-      . '</span><span class="name">' . $name . '</span><svg class="padlock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="Profil verrouillé"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>';
   }
   $host = htmlspecialchars((string)($_SERVER['HTTP_HOST'] ?? ''), ENT_QUOTES, 'UTF-8');
   echo <<<HTML
@@ -315,20 +405,23 @@ header{padding:24px 48px}
 .logo{font-family:'Bebas Neue',Impact,sans-serif;font-size:36px;letter-spacing:.06em;line-height:1}
 .logo .a{background:linear-gradient(#ff3b47,#e50914,#9d0610);-webkit-background-clip:text;background-clip:text;color:transparent}
 .logo .p{margin-left:.16em;background:linear-gradient(#fff,#9a9a9a);-webkit-background-clip:text;background-clip:text;color:transparent}
+section{width:100%;max-width:360px}
+section h1{font-size:36px}
 main{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:calc(100vh - 160px);padding:0 24px 64px;animation:fade .5s ease}
 h1{margin:0;font-size:clamp(34px,5vw,58px);font-weight:500;color:#fff}
-.profiles{margin-top:40px;display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(16px,2.5vw,32px)}
-.profile{display:flex;flex-direction:column;align-items:center;gap:14px;background:none;border:0;cursor:pointer;color:#808080;font:inherit}
-.avatar{width:clamp(96px,10vw,150px);height:clamp(96px,10vw,150px);border-radius:6px;overflow:hidden;outline:3px solid transparent;transition:outline-color .2s}
-.avatar img,.avatar svg{display:block;width:100%;height:100%;object-fit:cover}
-.profile:hover .avatar,.profile:focus-visible .avatar{outline-color:#fff}
-.profile:hover .name,.profile:focus-visible .name{color:#fff}
-.name{font-size:clamp(16px,1.6vw,21px);transition:color .2s}
-.padlock{width:20px;height:20px;opacity:.7}
+form.account{display:flex;flex-direction:column;gap:14px;width:100%;max-width:360px;margin-top:32px}
+[hidden]{display:none!important}
+label{display:flex;flex-direction:column;gap:6px;color:#b3b3b3;font-size:15px}
+.account input{padding:13px 14px;border:1px solid #6b6b6b;border-radius:4px;background:#2a2a2a;color:#fff;font:inherit;font-size:17px}
+.account input:focus-visible,button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.submit{margin-top:6px;padding:14px;border:0;border-radius:4px;background:#e50914;color:#fff;font:inherit;font-size:17px;font-weight:600;cursor:pointer}
+.submit:hover{background:#f6121d}
+.link{padding:8px;border:0;background:none;color:#e5e5e5;font:inherit;font-size:15px;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.note{margin:0;color:#b3b3b3;font-size:14px;line-height:1.45}
+.home{margin-top:36px;color:#b3b3b3}
 .lock{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:#141414;animation:fade .25s ease}
 .lock.open{display:flex}
 .close{position:absolute;top:24px;right:32px;background:none;border:0;color:#fff;font-size:44px;line-height:1;cursor:pointer}
-.hint{margin:0 0 10px;color:#b3b3b3;font-size:clamp(15px,1.4vw,19px)}
 h2{margin:0 0 34px;max-width:640px;text-align:center;font-size:clamp(22px,3vw,36px);font-weight:500;color:#fff}
 .pins{display:flex;gap:14px}
 .pin{width:clamp(56px,7vw,86px);height:clamp(56px,7vw,86px);border:2px solid #fff;border-radius:6px;background:transparent;color:#fff;font-size:clamp(28px,3.5vw,44px);text-align:center;outline:none;caret-color:transparent;transition:transform .15s,border-color .15s}
@@ -343,19 +436,36 @@ h2{margin:0 0 34px;max-width:640px;text-align:center;font-size:clamp(22px,3vw,36
 <body>
 <header><span class="logo"><span class="a">ALEX DRIVE</span></span></header>
 <main>
-<h1>Qui est-ce ?</h1>
-<div class="profiles">{$tiles}</div>
+<section id="connexion"{$loginHidden}>
+<h1>Se connecter</h1>
+<form class="account" method="post" action="/__membre">
+<label>Nom de ton espace<input name="nom" maxlength="20" autocomplete="username" required value="{$name}"></label>
+<label>Mot de passe<input name="code" type="password" maxlength="64" autocomplete="current-password" required></label>
+<button class="submit" type="submit">Entrer</button>
+<button class="link" type="button" data-show="creation">Créer mon espace</button>
+</form>
+</section>
+<section id="creation"{$createHidden}>
+<h1>Créer mon espace</h1>
+<form class="account" method="post" action="/__creer">
+<label>Nom de ton espace<input name="nom" maxlength="20" autocomplete="username" required value="{$name}"></label>
+<label>Mot de passe<input name="code" type="password" minlength="8" maxlength="64" autocomplete="new-password" required></label>
+<p class="note">8 caractères minimum. Note-le bien : il ne peut pas être retrouvé.</p>
+<button class="submit" type="submit">Créer</button>
+<button class="link" type="button" data-show="connexion">J’ai déjà un espace</button>
+</form>
+</section>
+<p class="err" role="alert">{$formError}</p>
+<button class="link home" id="home" type="button">J’ai le code de la maison</button>
 </main>
 <div class="lock{$open}{$shake}" id="lock" role="dialog" aria-modal="true" aria-label="Code PIN">
 <button class="close" id="close" type="button" aria-label="Fermer">&times;</button>
-<p class="hint">Le verrouillage de profil est activé.</p>
-<h2>Entrez votre code PIN pour accéder à ce profil.</h2>
+<h2>Entrez le code PIN de la maison.</h2>
 <form method="post" action="/__login" id="form" autocomplete="off">
 <div class="pins">{$boxes}</div>
 <input type="hidden" name="pin" id="code">
-<input type="hidden" name="profil" id="profil" value="{$selected}">
 </form>
-<p class="err" id="err">{$message}</p>
+<p class="err" id="err" role="alert">{$pinError}</p>
 </div>
 <script>
 (function () {
@@ -369,17 +479,22 @@ h2{margin:0 0 34px;max-width:640px;text-align:center;font-size:clamp(22px,3vw,36
     var value = boxes.map(function (b) { return b.value; }).join('');
     if (value.length === boxes.length && !sent) { sent = true; code.value = value; form.submit(); }
   }
-  var profiles = Array.prototype.slice.call(document.querySelectorAll('.profile'));
-  profiles.forEach(function (tile) {
-    tile.addEventListener('click', function () {
-      document.getElementById('profil').value = tile.getAttribute('data-id') || '';
-      lock.classList.remove('shake');
-      document.getElementById('err').textContent = '';
-      lock.classList.add('open');
-      reset();
+  var home = document.getElementById('home');
+  home.addEventListener('click', function () {
+    lock.classList.remove('shake');
+    document.getElementById('err').textContent = '';
+    lock.classList.add('open');
+    reset();
+  });
+  Array.prototype.slice.call(document.querySelectorAll('[data-show]')).forEach(function (button) {
+    button.addEventListener('click', function () {
+      var target = button.getAttribute('data-show');
+      ['connexion', 'creation'].forEach(function (id) { document.getElementById(id).hidden = id !== target; });
+      document.querySelector('main > .err').textContent = '';
+      document.querySelector('#' + target + ' input').focus();
     });
   });
-  document.getElementById('close').addEventListener('click', function () { lock.classList.remove('open'); if (profiles[0]) profiles[0].focus(); });
+  document.getElementById('close').addEventListener('click', function () { lock.classList.remove('open'); home.focus(); });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && lock.classList.contains('open')) lock.classList.remove('open'); });
   boxes.forEach(function (box, i) {
     box.addEventListener('input', function () {
@@ -411,9 +526,13 @@ $path = rawurldecode((string)(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_
 
 if ($path === '/__logout') {
   ap_set_cookie($cookie, '', time() - 3600, $https);
+  ap_set_cookie(AP_MEMBER_COOKIE, '', time() - 3600, $https);
   header('Location: /', true, 302);
   exit;
 }
+
+// Code demandé même à la maison : gérer les profils.
+if ($path === '/__code') ap_login_page($cfg, null, 200, 'maison');
 
 if (strpos($path, '/__acces/') === 0) {
   $token = substr($path, strlen('/__acces/'));
@@ -427,40 +546,89 @@ if ($path === '/__login') {
     header('Location: /', true, 302);
     exit;
   }
-  $attemptsFile = __DIR__ . '/.ap-attempts.json';
   $ip = 'ip:' . (string)($_SERVER['REMOTE_ADDR'] ?? 'inconnu');
-  $now = time();
-  $attempts = is_file($attemptsFile) ? (json_decode((string)@file_get_contents($attemptsFile), true) ?: []) : [];
-  foreach ($attempts as $key => $entry) {
-    if (!is_array($entry) || ($entry['reset'] ?? 0) < $now) unset($attempts[$key]);
-  }
-  $entry = $attempts[$ip] ?? ['count' => 0, 'reset' => $now + 900];
-  $global = $attempts['global'] ?? ['count' => 0, 'reset' => $now + 3600];
-  if ($entry['count'] >= 5) ap_login_page($cfg, 'Trop d’essais. Réessayez dans 15 minutes.', 429);
-  if ($global['count'] >= 40) ap_login_page($cfg, 'Profil temporairement verrouillé. Réessayez dans 1 heure.', 429);
+  if (!ap_attempt($ip, 5, 900)) ap_login_page($cfg, 'Trop d’essais. Réessayez dans 15 minutes.', 429, 'maison');
+  if (!ap_attempt('global', 40, 3600)) ap_login_page($cfg, 'Accès temporairement verrouillé. Réessayez dans 1 heure.', 429, 'maison');
 
-  $pin = preg_replace('/\D/', '', (string)($_POST['pin'] ?? ''));
+  $pin = preg_replace('/\D/', '', is_string($_POST['pin'] ?? null) ? $_POST['pin'] : '');
   $hash = hash_pbkdf2('sha256', (string)$pin, $cfg['salt'], (int)$cfg['iterations'], 64);
   if ($pin !== '' && hash_equals($cfg['hash'], $hash)) {
-    unset($attempts[$ip]);
-    @file_put_contents($attemptsFile, json_encode($attempts), LOCK_EX);
-    ap_grant($cfg, $cookie, $https, (string)($_POST['profil'] ?? ''));
+    ap_attempt_clear([$ip]);
+    ap_grant($cfg, $cookie, $https);
   }
-  $entry['count']++;
-  $global['count']++;
-  $attempts[$ip] = $entry;
-  $attempts['global'] = $global;
-  @file_put_contents($attemptsFile, json_encode($attempts), LOCK_EX);
   usleep(400000);
-  ap_login_page($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
+  ap_login_page($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401, 'maison');
 }
 
-$public = ['/avatar.jpg', '/favicon.svg', '/robots.txt', '/og.png', '/apple-touch-icon.png', '/icon-512.png', '/manifest.webmanifest'];
-$isPublic = in_array($path, $public, true) || preg_match('#^/avatars/[a-f0-9]{16}\.jpg$#', $path) === 1;
-if (!$isPublic && preg_match('#^/images/([a-z0-9-]+\.jpg)$#', $path, $match) === 1) {
-  $isPublic = in_array('film:' . $match[1], array_column(ap_state_read()['profiles'], 'avatar'), true);
+if ($path === '/__membre' || $path === '/__creer') {
+  if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+    header('Location: /', true, 302);
+    exit;
+  }
+  $creating = $path === '/__creer';
+  $view = $creating ? 'creation' : 'connexion';
+  $ip = (string)($_SERVER['REMOTE_ADDR'] ?? 'inconnu');
+  $name = ap_clean_name($_POST['nom'] ?? '');
+  $code = is_string($_POST['code'] ?? null) ? $_POST['code'] : '';
+  if ($name === '' || mb_strlen($name) > 20) ap_login_page($cfg, 'Indiquez un nom de 1 à 20 caractères.', 400, $view);
+  if (strlen($code) > 256) ap_login_page($cfg, 'Mot de passe trop long.', 400, $view);
+
+  if ($creating) {
+    if (mb_strlen($code) < 8) ap_login_page($cfg, 'Le mot de passe doit contenir au moins 8 caractères.', 400, $view);
+    if (!ap_attempt('creation:' . $ip, 10, 3600) || !ap_attempt('creations', 30, 3600)) {
+      ap_login_page($cfg, 'Trop de créations pour le moment. Réessayez dans 1 heure.', 429, $view);
+    }
+    $id = 'm-' . bin2hex(random_bytes(8));
+    $salt = bin2hex(random_bytes(16));
+    $member = ['name' => $name, 'avatar' => 'blue', 'kids' => false, 'salt' => $salt, 'created' => time(),
+      'hash' => hash_pbkdf2('sha256', $code, $salt, (int)$cfg['iterations'], 64), 'iterations' => (int)$cfg['iterations'], 'data' => []];
+    $refused = null;
+    ap_json_update(ap_members_file(), function (array $members) use ($id, $member, &$refused): ?array {
+      if (count($members) >= AP_MAX_MEMBERS) $refused = 'Il n’y a plus de place pour un nouvel espace.';
+      foreach ($members as $other) {
+        if (ap_name_key((string)$other['name']) === ap_name_key($member['name'])) $refused = 'Ce nom est déjà pris. Choisissez-en un autre.';
+      }
+      if ($refused !== null) return null;
+      $members[$id] = $member;
+      return $members;
+    });
+    if ($refused !== null) ap_login_page($cfg, $refused, 409, $view);
+    ap_member_grant($cfg, $id, $member, $https);
+    header('Location: /', true, 302);
+    exit;
+  }
+
+  $ipKey = 'membre-ip:' . $ip;
+  $nameKey = 'membre:' . hash('sha256', ap_name_key($name) . '|' . $ip);
+  $allKey = 'membre-nom:' . hash('sha256', ap_name_key($name));
+  if (!ap_attempt($nameKey, 5, 900) || !ap_attempt($ipKey, 30, 900) || !ap_attempt($allKey, 100, 3600)) {
+    ap_login_page($cfg, 'Trop d’essais. Réessayez dans 15 minutes.', 429, $view);
+  }
+  $id = null;
+  $member = ['salt' => 'inconnu', 'hash' => '', 'iterations' => (int)$cfg['iterations']];
+  foreach (ap_members_read() as $key => $candidate) {
+    if (ap_name_key((string)$candidate['name']) === ap_name_key($name)) {
+      $id = (string)$key;
+      $member = $candidate;
+    }
+  }
+  $hash = hash_pbkdf2('sha256', $code, $member['salt'], (int)$member['iterations'], 64);
+  if ($id !== null && hash_equals($member['hash'], $hash)) {
+    ap_attempt_clear([$nameKey]);
+    ap_member_grant($cfg, $id, $member, $https);
+    header('Location: /', true, 302);
+    exit;
+  }
+  usleep(400000);
+  ap_login_page($cfg, 'Nom ou mot de passe incorrect.', 401, $view);
 }
-if (!$isPublic && !ap_is_authed($cfg, $cookie) && !ap_is_home($cfg)) {
+
+$public = ['/favicon.svg', '/robots.txt', '/og.png', '/apple-touch-icon.png', '/icon-512.png', '/manifest.webmanifest'];
+// Le code de la maison d'abord, puis l'adresse de la maison (invités compris), puis l'espace extérieur de l'appareil.
+$owner = ap_is_authed($cfg, $cookie);
+$household = $owner || ap_is_home($cfg);
+$memberId = $household ? null : ap_member_id($cfg);
+if (!in_array($path, $public, true) && !$household && $memberId === null) {
   $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
   if ($ext === '' || $ext === 'html') ap_login_page($cfg, null, 200);
   http_response_code(401);
@@ -475,7 +643,35 @@ if (strpos($path, '/__api/') === 0) {
   header('Cache-Control: no-store');
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
   if ($path === '/__api/state' && $method === 'GET') {
-    echo json_encode(ap_state_read(), JSON_UNESCAPED_UNICODE);
+    if ($memberId !== null) {
+      $member = ap_members_read()[$memberId];
+      $state = [
+        'profiles' => [['id' => $memberId, 'name' => $member['name'], 'avatar' => $member['avatar'], 'kids' => !empty($member['kids'])]],
+        'data' => $member['data'] ? [$memberId => $member['data']] : new stdClass(),
+      ];
+    } else {
+      $state = ap_state_read();
+    }
+    // Hors de la maison, un espace créé par un visiteur télécharge mais ne lit pas.
+    $state['access'] = ['member' => $memberId !== null, 'manage' => $owner || $memberId !== null, 'play' => $memberId === null];
+    echo json_encode($state, JSON_UNESCAPED_UNICODE);
+    exit;
+  }
+  if ($memberId !== null && !in_array($path, ['/__api/profiles', '/__api/favorites', '/__api/progress'], true)) {
+    http_response_code(403);
+    echo '{"error":"Réservé à la maison"}';
+    exit;
+  }
+  // Les invités à la maison regardent ; modifier les profils demande le code.
+  if (!$owner && $memberId === null && in_array($path, ['/__api/profiles', '/__api/avatar', '/__api/avatar-delete', '/__api/members', '/__api/member-delete'], true)) {
+    http_response_code(403);
+    echo '{"error":"Code de la maison demandé"}';
+    exit;
+  }
+  if ($path === '/__api/members' && $method === 'GET') {
+    $list = [];
+    foreach (ap_members_read() as $id => $member) $list[] = ['id' => (string)$id, 'name' => $member['name'], 'created' => (int)$member['created']];
+    echo json_encode(['members' => $list], JSON_UNESCAPED_UNICODE);
     exit;
   }
   // Synchro directe par l'hébergeur, PC éteint (server/src/php/cloud.php, option SYNC_HEBERGEUR).
@@ -551,6 +747,26 @@ if (strpos($path, '/__api/') === 0) {
       echo '{"error":"Profils invalides (1 à 5, nom de 1 à 20 caractères)"}';
       exit;
     }
+    if ($memberId !== null) {
+      if (count($profiles) !== 1 || $profiles[0]['id'] !== $memberId) {
+        http_response_code(403);
+        echo '{"error":"Vous ne pouvez modifier que votre espace"}';
+        exit;
+      }
+      $taken = false;
+      ap_json_update(ap_members_file(), function (array $members) use ($memberId, $profiles, &$taken): ?array {
+        if (!isset($members[$memberId])) return null;
+        foreach ($members as $id => $other) {
+          if ((string)$id !== $memberId && ap_name_key((string)$other['name']) === ap_name_key($profiles[0]['name'])) $taken = true;
+        }
+        if ($taken) return null;
+        foreach (['name', 'avatar', 'kids'] as $field) $members[$memberId][$field] = $profiles[0][$field];
+        return $members;
+      });
+      if ($taken) http_response_code(409);
+      echo $taken ? '{"error":"Ce nom est déjà pris"}' : '{"ok":true}';
+      exit;
+    }
     ap_state_update(function (array $state) use ($profiles): array {
       $state['profiles'] = $profiles;
       $ids = array_column($profiles, 'id');
@@ -558,6 +774,16 @@ if (strpos($path, '/__api/') === 0) {
         if (!in_array($id, $ids, true)) unset($state['data'][$id]);
       }
       return $state;
+    });
+    echo '{"ok":true}';
+    exit;
+  }
+
+  if ($path === '/__api/member-delete') {
+    $id = (string)($body['id'] ?? '');
+    ap_json_update(ap_members_file(), function (array $members) use ($id): array {
+      unset($members[$id]);
+      return $members;
     });
     echo '{"ok":true}';
     exit;
@@ -616,11 +842,26 @@ if (strpos($path, '/__api/') === 0) {
   }
 
   $profileId = (string)($body['profile'] ?? '');
-  if (!in_array($profileId, array_column(ap_state_read()['profiles'], 'id'), true)) {
+  if (!in_array($profileId, $memberId !== null ? [$memberId] : array_column(ap_state_read()['profiles'], 'id'), true)) {
     http_response_code(404);
     echo '{"error":"Profil inconnu"}';
     exit;
   }
+  /** Modifie la liste et les reprises d'un profil, dans le fichier de la maison ou celui des espaces extérieurs. */
+  $updateData = function (callable $mutate) use ($profileId, $memberId): void {
+    if ($memberId === null) {
+      ap_state_update(function (array $state) use ($profileId, $mutate): array {
+        $state['data'][$profileId] = $mutate($state['data'][$profileId] ?? []);
+        return $state;
+      });
+      return;
+    }
+    ap_json_update(ap_members_file(), function (array $members) use ($memberId, $mutate): ?array {
+      if (!isset($members[$memberId])) return null;
+      $members[$memberId]['data'] = $mutate($members[$memberId]['data'] ?? []);
+      return $members;
+    });
+  };
 
   if ($path === '/__api/favorites') {
     $favorites = [];
@@ -628,9 +869,8 @@ if (strpos($path, '/__api/') === 0) {
       if (is_string($id) && preg_match('/^[a-z0-9-]{1,64}$/', $id) && !in_array($id, $favorites, true)) $favorites[] = $id;
       if (count($favorites) >= 500) break;
     }
-    ap_state_update(function (array $state) use ($profileId, $favorites): array {
-      $state['data'][$profileId] = array_merge($state['data'][$profileId] ?? [], ['favorites' => $favorites]);
-      return $state;
+    $updateData(function (array $data) use ($favorites): array {
+      return array_merge($data, ['favorites' => $favorites]);
     });
     echo '{"ok":true}';
     exit;
@@ -651,16 +891,14 @@ if (strpos($path, '/__api/') === 0) {
         'updatedAt' => (int)($entry['updatedAt'] ?? 0),
       ];
     }
-    ap_state_update(function (array $state) use ($profileId, $entries): array {
-      $data = $state['data'][$profileId] ?? [];
+    $updateData(function (array $data) use ($entries): array {
       $progress = is_array($data['progress'] ?? null) ? $data['progress'] : [];
       foreach ($entries as $fileId => $entry) {
         if (!isset($progress[$fileId]) || (int)$progress[$fileId]['updatedAt'] <= $entry['updatedAt']) $progress[$fileId] = $entry;
       }
       uasort($progress, function ($a, $b) { return (int)$b['updatedAt'] <=> (int)$a['updatedAt']; });
       $data['progress'] = array_slice($progress, 0, 300, true);
-      $state['data'][$profileId] = $data;
-      return $state;
+      return $data;
     });
     echo '{"ok":true}';
     exit;
@@ -682,6 +920,16 @@ foreach (explode('/', $rel) as $segment) {
 if (preg_match('/\.php$/i', $rel)) {
   http_response_code(404);
   exit;
+}
+
+// « Toujours connecté » : chaque visite de la page repousse l'expiration.
+if ($rel === '/index.html') {
+  if ($owner) {
+    $exp = time() + (int)$cfg['days'] * 86400;
+    ap_set_cookie($cookie, $exp . '.' . ap_sign($exp, $cfg['secret']), $exp, $https);
+  } elseif ($memberId !== null) {
+    ap_member_grant($cfg, $memberId, ap_members_read()[$memberId], $https);
+  }
 }
 
 $target = realpath($root . $rel);

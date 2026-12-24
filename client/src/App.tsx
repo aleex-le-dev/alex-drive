@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import type { Profile } from './types';
 import { api, UNAUTHORIZED_EVENT } from './lib/api';
+import { getAccess } from './lib/access';
 import { autoSync } from './lib/librarySync';
 import { autoSound } from './lib/soundSync';
 import { activateProfile, flushProgress, loadProfiles, readSelectedProfile, saveProfiles, writeSelectedProfile } from './lib/profiles';
@@ -25,8 +26,12 @@ export default function App() {
       .then(async () => {
         const list = await loadProfiles();
         if (cancelled) return;
-        const selected = readSelectedProfile();
-        if (selected && list.some((profile) => profile.id === selected)) activateProfile(selected);
+        // Espace extérieur : un seul profil, ouvert directement.
+        const selected = getAccess().member ? list[0].id : readSelectedProfile();
+        if (selected && list.some((profile) => profile.id === selected)) {
+          activateProfile(selected);
+          setProfileId(selected);
+        }
         setProfiles(list);
         setAuth('in');
       })
@@ -46,7 +51,7 @@ export default function App() {
 
   // Nouveautés de la Freebox puis sons manquants, en fond, sans rien bloquer.
   useEffect(() => {
-    if (__VITRINE__ && auth === 'in') void autoSync().then(autoSound);
+    if (__VITRINE__ && auth === 'in' && !getAccess().member) void autoSync().then(autoSound);
   }, [auth]);
 
   const current = profiles?.find((profile) => profile.id === profileId) ?? null;
