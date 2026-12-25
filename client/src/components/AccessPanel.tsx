@@ -26,6 +26,16 @@ const Line = ({ title, detail, children }: { title: string; detail?: string; chi
   </li>
 );
 
+const Choice = ({ title, detail, children }: { title: string; detail: string; children: ReactNode }) => (
+  <li className="flex items-center gap-3 border-t border-white/10 py-3">
+    <div className="min-w-0 flex-1">
+      <p className="text-white">{title}</p>
+      <p className="text-sm text-neutral-400">{detail}</p>
+    </div>
+    {children}
+  </li>
+);
+
 /** Page « Accès » : invitations, membres, demandes, Wi-Fi et titres visibles. */
 export function AccessPanel({ items, onClose }: Props) {
   const [data, setData] = useState<AccessOverview | null>(null);
@@ -124,18 +134,25 @@ export function AccessPanel({ items, onClose }: Props) {
 
         {data?.admin && (
           <section className="mt-5">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm text-neutral-300">Invitez une personne : elle aura son propre espace, sans voir le vôtre.</p>
-              <button type="button" disabled={busy} onClick={() => void run({ action: 'invite' })} className={PRIMARY}>
-                Inviter
-              </button>
-            </div>
+            <h3 className="font-semibold text-white">Inviter un ami</h3>
+            <ul className="mt-2">
+              <Choice title="Dans mon espace" detail="Son propre profil et toute la bibliothèque. Il ne voit pas votre profil.">
+                <button type="button" disabled={busy} onClick={() => void run({ action: 'invite-member' })} className={PRIMARY}>
+                  Créer un lien
+                </button>
+              </Choice>
+              <Choice title="Dans un espace séparé" detail="Seulement les titres que vous choisissez.">
+                <button type="button" disabled={busy} onClick={() => void run({ action: 'invite' })} className={BUTTON}>
+                  Créer un lien
+                </button>
+              </Choice>
+            </ul>
             {data.invites.length > 0 && (
               <ul className="mt-3">
                 {data.invites.map((invite) => (
                   <Line
                     key={invite.id}
-                    title={invite.email ? `${invite.profile} réservé à ${invite.email}` : invite.profile ? `Lien pour le profil ${invite.profile}` : 'Invitation en attente'}
+                    title={invite.email ? `${invite.profile} réservé à ${invite.email}` : invite.profile ? `Lien pour le profil ${invite.profile}` : invite.member ? 'Invitation dans mon espace' : 'Invitation, espace séparé'}
                     detail={`Expire le ${new Date(invite.expiresAt * 1000).toLocaleDateString('fr-FR')}`}
                   >
                     <button type="button" disabled={busy} onClick={() => void run({ action: 'revoke', id: invite.id })} className={BUTTON}>

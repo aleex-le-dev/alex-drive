@@ -366,6 +366,16 @@ function ax_enter(array $cfg, array $who, string $token, bool $https): void
       $access['accounts'][$granted]['profiles'][] = $profile;
       if ($access['spaces'][$space]['owner'] === null) $access['spaces'][$space]['owner'] = $granted;
       unset($access['invites'][$key]);
+    } elseif ($granted === null && $invite['kind'] === 'member') {
+      // Ami invité dans l'espace d'Alex : un profil neuf à côté des autres, sans demande à accepter.
+      $profile = ax_new_profile($state, 'main', $who['name']);
+      if ($profile === null) {
+        $problem = 'Cet espace a déjà 5 profils. Prévenez la personne qui vous a invité.';
+        return $state;
+      }
+      $granted = ax_id('c');
+      $access['accounts'][$granted] = $base + ['space' => 'main', 'profiles' => [$profile]];
+      unset($access['invites'][$key]);
     } elseif ($granted === null) {
       $space = ax_id('s');
       $granted = ax_id('c');
@@ -594,7 +604,7 @@ function ax_overview(array $cfg, array $state, array $me): array
   if ($me['admin']) {
     foreach ($access['invites'] as $key => $invite) {
       if ($invite['exp'] < time()) continue;
-      $invites[] = ['id' => (string)$key, 'expiresAt' => $invite['exp'], 'email' => $invite['email'] ?? null, 'profile' => $invite['kind'] === 'profile' ? (string)(ax_profile($state, $invite['profile'])['name'] ?? '') : null];
+      $invites[] = ['id' => (string)$key, 'expiresAt' => $invite['exp'], 'email' => $invite['email'] ?? null, 'member' => $invite['kind'] === 'member', 'profile' => $invite['kind'] === 'profile' ? (string)(ax_profile($state, $invite['profile'])['name'] ?? '') : null];
     }
   }
   return ['admin' => $me['admin'], 'spaces' => $spaces, 'invites' => $invites];
@@ -607,7 +617,7 @@ function ax_action(array $cfg, array $me, array $body): array
   $id = is_string($body['id'] ?? null) ? $body['id'] : '';
   $error = null;
   $url = null;
-  if (in_array($action, ['invite', 'claim', 'keep', 'revoke', 'catalog'], true) && !$me['admin']) ax_fail('Réservé à l’administrateur.', 403);
+  if (in_array($action, ['invite', 'invite-member', 'claim', 'keep', 'revoke', 'catalog'], true) && !$me['admin']) ax_fail('Réservé à l’administrateur.', 403);
   $manages = function (?string $space) use ($me): bool { return $space !== null && ($me['admin'] || $space === $me['space']); };
   $rule = ax_net_rule();
   $here = ax_space_here($cfg, ax_state());
@@ -619,7 +629,16 @@ function ax_action(array $cfg, array $me, array $body): array
     };
     switch ($action) {
       case 'invite':
+      case 'invite-member':
       case 'claim':
+        if ($action === 'invite-member') {
+          // Une place par lien en attente : aucun invité ne doit trouver l'espace plein.
+          $waiting = count(array_filter($access['invites'], function ($invite) { return $invite['kind'] === 'member'; }));
+          if (count(ax_space_profiles($state, 'main')) + $waiting >= AX_MAX_PROFILES) {
+            $error = 'Plus de place dans votre espace (5 profils, liens en attente compris).';
+            return $state;
+          }
+        }
         if ($action === 'claim' && !$isFree($id)) {
           $error = 'Ce profil est déjà rattaché à un compte.';
           return $state;
@@ -641,7 +660,7 @@ function ax_action(array $cfg, array $me, array $body): array
           $access['invites']['i' . hash('sha256', $token)] = ['exp' => time() + AX_RESERVE_TTL, 'kind' => 'profile', 'profile' => $id, 'email' => $email];
           return $state;
         }
-        $access['invites']['i' . hash('sha256', $token)] = ['exp' => time() + AX_INVITE_TTL] + ($action === 'claim' ? ['kind' => 'profile', 'profile' => $id] : ['kind' => 'space']);
+        $access['invites']['i' . hash('sha256', $token)] = ['exp' => time() + AX_INVITE_TTL] + ($action === 'claim' ? ['kind' => 'profile', 'profile' => $id] : ['kind' => $action === 'invite-member' ? 'member' : 'space']);
         $url = $cfg['site'] . '/__invitation/' . $token;
         return $state;
       case 'keep':
@@ -742,7 +761,7 @@ function ax_public_routes(array $cfg, string $path, bool $https): void
     if ($invite === null || $invite['exp'] < time()) ax_login_page($cfg, 'Cette invitation a expiré ou a déjà servi. Demandez-en une nouvelle.', 410);
     $text = $invite['kind'] === 'profile'
       ? 'Connectez-vous une fois avec Google pour retrouver votre profil, avec votre liste et vos lectures en cours.'
-      : 'Connectez-vous avec Google pour créer votre espace.';
+      : ($invite['kind'] === 'member' ? 'Connectez-vous avec Google pour créer votre profil.' : 'Connectez-vous avec Google pour créer votre espace.');
     ax_page('Vous êtes invité', "<p>{$text}</p>" . ax_google_button($match[1]));
   }
 }

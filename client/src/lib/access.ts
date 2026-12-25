@@ -32,13 +32,13 @@ export interface Space {
 export interface AccessOverview {
   admin: boolean;
   spaces: Space[];
-  invites: Array<{ id: string; expiresAt: number; profile: string | null; email: string | null }>;
+  invites: Array<{ id: string; expiresAt: number; profile: string | null; email: string | null; member: boolean }>;
   /** Lien tout juste créé : affiché une seule fois. */
   url?: string;
 }
 
 export type AccessAction =
-  | { action: 'invite' | 'network' | 'forget-network' }
+  | { action: 'invite' | 'invite-member' | 'network' | 'forget-network' }
   /** Avec une adresse : profil réservé à ce compte Google, sans lien à envoyer. */
   | { action: 'claim'; id: string; email?: string }
   | { action: 'keep' | 'revoke' | 'accept' | 'refuse' | 'remove' | 'delete-profile'; id: string }
