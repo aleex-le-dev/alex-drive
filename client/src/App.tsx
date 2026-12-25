@@ -4,7 +4,7 @@ import type { Profile } from './types';
 import { api, UNAUTHORIZED_EVENT } from './lib/api';
 import { autoSync } from './lib/librarySync';
 import { autoSound } from './lib/soundSync';
-import { activateProfile, currentAccount, flushProgress, forgetProfiles, loadProfiles, readSelectedProfile, saveProfiles, writeSelectedProfile } from './lib/profiles';
+import { activateProfile, currentAccount, flushProgress, forgetProfiles, loadProfiles, otherProfiles, readSelectedProfile, saveProfiles, writeSelectedProfile } from './lib/profiles';
 import { Login } from './pages/Login';
 import { Browse } from './pages/Browse';
 import { Profiles } from './pages/Profiles';
@@ -28,7 +28,7 @@ export default function App() {
         if (cancelled) return;
         const selected = readSelectedProfile();
         if (selected && list.some((profile) => profile.id === selected)) activateProfile(selected);
-        else if (currentAccount() && list.length === 1) {
+        else if (currentAccount() && list.length === 1 && otherProfiles().length === 0) {
           // Compte à un seul profil : on entre directement dans son espace.
           writeSelectedProfile(list[0].id);
           setProfileId(list[0].id);
@@ -116,6 +116,7 @@ export default function App() {
         <motion.div key={`profiles-${managing}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, scale: 1.08 }} transition={{ duration: 0.35 }}>
           <Profiles
             profiles={profiles}
+            others={otherProfiles()}
             startManaging={managing}
             canAdd={account?.canAdd ?? true}
             onSelect={(id) => selectProfile(id)}

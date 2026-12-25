@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { LoaderCircle, Pencil, Plus, Upload, X } from 'lucide-react';
+import { LoaderCircle, Lock, Pencil, Plus, Upload, X } from 'lucide-react';
 import type { AvatarId, PersonAvatar, Profile } from '../types';
 import { api } from '../lib/api';
 import { Logo } from '../components/Logo';
 import { ImageCropper } from '../components/ImageCropper';
 import { ProfileAvatar } from '../components/ProfileAvatar';
-import { AVATARS, deleteAvatar, listAvatars, MAX_PROFILES, newProfileId, uploadAvatar } from '../lib/profiles';
+import { AVATARS, deleteAvatar, listAvatars, MAX_PROFILES, newProfileId, uploadAvatar, type OtherProfile } from '../lib/profiles';
 
 interface Props {
   profiles: Profile[];
+  /** Profils des autres personnes de l'espace : visibles mais fermés. */
+  others: OtherProfile[];
   startManaging?: boolean;
   /** Faux si l'espace du compte Google est déjà plein. */
   canAdd: boolean;
@@ -23,7 +25,7 @@ type Editing = { mode: 'new' } | { mode: 'edit'; profile: Profile } | null;
 const OUTLINE_BUTTON =
   'border border-neutral-500 px-6 py-2 text-sm uppercase tracking-[0.2em] text-neutral-400 transition hover:border-white hover:text-white md:text-base';
 
-export function Profiles({ profiles, startManaging = false, canAdd, onSelect, onChange, onAvatarRemoved }: Props) {
+export function Profiles({ profiles, others, startManaging = false, canAdd, onSelect, onChange, onAvatarRemoved }: Props) {
   const [managing, setManaging] = useState(startManaging);
   const [editing, setEditing] = useState<Editing>(null);
 
@@ -91,6 +93,19 @@ export function Profiles({ profiles, startManaging = false, canAdd, onSelect, on
                   </span>
                 </button>
               ))}
+              {!managing &&
+                others.map((other, index) => (
+                  <div key={index} className="flex w-28 flex-col items-center gap-3 md:w-40">
+                    <span className="relative block h-28 w-28 overflow-hidden rounded-md md:h-40 md:w-40">
+                      <ProfileAvatar avatar={other.avatar} className="h-full w-full opacity-45" />
+                      <Lock className="absolute bottom-2 right-2 h-5 w-5 text-white" aria-hidden="true" />
+                    </span>
+                    <span className="w-full truncate text-center text-lg text-neutral-400 md:text-xl">
+                      {other.name}
+                      <span className="sr-only"> (profil d’une autre personne)</span>
+                    </span>
+                  </div>
+                ))}
               {canAdd && profiles.length < MAX_PROFILES && (
                 <button
                   type="button"

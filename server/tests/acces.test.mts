@@ -338,6 +338,12 @@ try {
     x.profiles.length === 1 && x.profiles[0].name === 'tom' && !x.data.alex && !x.account.admin && !x.account.owner && !x.account.askNetwork,
     'ami: son seul profil'
   );
+  ok(
+    x.others.some((p) => p.name === 'Alex') && x.others.every((p) => Object.keys(p).sort().join() === 'avatar,kids,name'),
+    'ami: les autres à côté, nom et image seulement'
+  );
+  ok((await A.state()).j.others.some((p) => p.name === 'tom'), 'ami: visible par alex');
+  ok((await am.post('/__api/favorites', { profile: 'alex', favorites: [] })).s === 404, 'ami: n’écrit pas chez alex');
   ok((await am.r('/catalog.json')).j.items.length === 2, 'ami: toute la bibliothèque');
   ok((await am.r('/__api/access')).s === 403, 'ami: pas de gestion');
   o = (await A.r('/__api/access')).j;
@@ -356,6 +362,7 @@ try {
   ok((await N.google('nina', nt)).l === '/', 'nina entre');
   x = (await N.state()).j;
   ok(x.account.askNetwork && x.account.owner && x.profiles.length === 1 && !x.account.sync, 'nina: question wifi');
+  ok(x.others.length === 0, 'nina: ne voit pas les autres espaces');
   let c = await N.r('/catalog.json');
   ok(c.j.items.length === 0 && !/SECRET|Film/.test(c.t), 'catalogue vide');
   for (const p of ['//catalog.json', '/x/../catalog.json', '/catalog.json?a=1', '/catalog%2Ejson'])

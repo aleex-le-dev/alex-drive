@@ -18,16 +18,21 @@ const SELECTED_KEY = 'alexflix:profile';
 const LEGACY_PROFILES_KEY = 'alexprime:profiles';
 const LEGACY_SELECTED_KEY = 'alexprime:profile';
 
+export type OtherProfile = Pick<Profile, 'name' | 'avatar' | 'kids'>;
+
 interface RemoteState {
   /** Présent seulement avec la connexion Google ; l'état ne contient alors que les profils de ce compte. */
   account?: Account;
   profiles?: Profile[];
+  /** Les autres profils du même espace : affichés, jamais ouverts. */
+  others?: OtherProfile[];
   data?: Record<string, { favorites?: string[]; progress?: Record<string, ProgressEntry> }> | unknown[];
 }
 
 let remoteState: RemoteState | null = null;
 
 export const currentAccount = (): Account | null => remoteState?.account ?? null;
+export const otherProfiles = (): OtherProfile[] => remoteState?.others ?? [];
 
 /** Déconnexion d'un appareil partagé : le suivant ne doit pas retrouver les noms des profils. */
 export function forgetProfiles(): void {

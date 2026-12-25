@@ -433,14 +433,20 @@ function ax_join(array $cfg, bool $https): void
 
 // ───────────── Ce que chacun reçoit ─────────────
 
-/** Profils et reprises du seul compte connecté. */
+/** Profils et reprises du seul compte connecté ; des autres profils de l'espace, seulement le nom et l'image. */
 function ax_public_state(array $cfg, array $state, array $me): array
 {
   $here = ax_space_here($cfg, $state);
   $requests = array_filter($state['access']['requests'], function ($request) use ($me) {
     return empty($request['refused']) && $request['at'] + AX_REQUEST_TTL >= time() && ($me['admin'] || ($me['owner'] && $request['space'] === $me['space']));
   });
+  $others = [];
+  foreach (array_diff(ax_space_profiles($state, $me['space']), $me['profiles']) as $id) {
+    $profile = ax_profile($state, (string)$id);
+    if ($profile !== null) $others[] = ['name' => $profile['name'], 'avatar' => $profile['avatar'], 'kids' => !empty($profile['kids'])];
+  }
   return [
+    'others' => $others,
     'profiles' => array_values(array_filter($state['profiles'], function ($profile) use ($me) { return in_array($profile['id'], $me['profiles'], true); })),
     'data' => (object)array_intersect_key($state['data'], array_flip($me['profiles'])),
     'account' => ['name' => $me['name'], 'email' => $me['email'], 'admin' => $me['admin'], 'owner' => $me['owner'], 'sync' => $me['full'],
