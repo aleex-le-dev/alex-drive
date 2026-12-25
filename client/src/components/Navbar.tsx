@@ -15,7 +15,7 @@ interface Props {
   onSwitchProfile: (profileId: string) => void;
   onManageProfiles: () => void;
   onOpenSettings: () => void;
-  /** Compte Google connecté ; null avec l'accès par code PIN. */
+  /** Compte Google connecté ; null sur le serveur de la maison. */
   account: Account | null;
   onOpenAccess: () => void;
   /** Nombre de titres dans Ma liste, affiché « Ma liste (3) ». */

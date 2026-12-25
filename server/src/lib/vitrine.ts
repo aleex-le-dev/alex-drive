@@ -2,13 +2,8 @@ import crypto from 'node:crypto';
 import { config } from '../config.js';
 
 export interface VitrineSecrets {
-  hash: string;
-  salt: string;
-  iterations: number;
-  secret: string;
-  access: string;
+  /** Durée d'une connexion, en jours. */
   days: number;
-  pinLength: number;
   /** Signe les sessions Google. */
   sessionSecret: string;
 }
@@ -34,7 +29,7 @@ function ipv6Prefix60(ip: string): string | null {
   return `${groups.slice(0, 4).join(':')}::/60`;
 }
 
-/** Règles IP « maison » (accès sans code) : HOME_IPS=auto détecte l'IPv4 publique et le préfixe IPv6 /60 de la Freebox. */
+/** Règles IP « maison » (réseau de l'espace principal) : HOME_IPS=auto détecte l'IPv4 publique et le préfixe IPv6 /60 de la Freebox. */
 export async function resolveHomeIps(): Promise<string[]> {
   const rules = new Set<string>();
   for (const entry of config.homeIps) {
@@ -52,15 +47,8 @@ export async function resolveHomeIps(): Promise<string[]> {
 }
 
 export function vitrineSecrets(): VitrineSecrets {
-  const iterations = 150000;
-  const salt = crypto.createHmac('sha256', config.jwtSecret).update('alexflix-vitrine-salt').digest('hex').slice(0, 32);
-  // Avec Google, aucun code n'ouvre le site : son empreinte n'est même pas envoyée.
-  const pin = config.googleClientId ? '' : config.vitrinePin;
-  const hash = pin ? crypto.pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex') : '';
-  const secret = crypto.createHmac('sha256', config.jwtSecret).update(`alexflix-vitrine-cookie|${hash}`).digest('hex');
-  const access = crypto.createHmac('sha256', secret).update('alexflix-access-link').digest('hex').slice(0, 40);
   const sessionSecret = crypto.createHmac('sha256', config.jwtSecret).update('alexflix-comptes').digest('hex');
-  return { hash, salt, iterations, secret, access, days: config.vitrineSessionDays, pinLength: pin.length, sessionSecret };
+  return { days: config.vitrineSessionDays, sessionSecret };
 }
 
 export function configPhp(secrets: VitrineSecrets, homeIps: string[]): string {
@@ -68,13 +56,7 @@ export function configPhp(secrets: VitrineSecrets, homeIps: string[]): string {
   return `<?php
 // AlexFlix — configuration de la vitrine (générée par npm run deploy, ne pas publier ailleurs)
 return [
-  'hash' => '${secrets.hash}',
-  'salt' => '${secrets.salt}',
-  'iterations' => ${secrets.iterations},
-  'secret' => '${secrets.secret}',
-  'access' => '${secrets.access}',
   'days' => ${secrets.days},
-  'pin_length' => ${secrets.pinLength},
   'home' => [${home}],
   'session_secret' => '${secrets.sessionSecret}',
   'google_id' => ${phpString(config.googleClientId)},
@@ -134,7 +116,6 @@ declare(strict_types=1);
 
 $cfg = require __DIR__ . '/ap-config.php';
 $root = realpath(__DIR__);
-$cookie = 'ap_vitrine';
 $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
   || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
   || ((string)($_SERVER['SERVER_PORT'] ?? '') === '443');
@@ -145,20 +126,6 @@ header('Referrer-Policy: strict-origin-when-cross-origin');
 if ($https) header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
 header('Permissions-Policy: camera=(), microphone=(), geolocation=()');
 header('X-Robots-Tag: noindex, nofollow');
-
-function ap_sign(int $exp, string $secret): string
-{
-  return hash_hmac('sha256', 'alexflix|' . $exp, $secret);
-}
-
-function ap_is_authed(array $cfg, string $cookie): bool
-{
-  $value = $_COOKIE[$cookie] ?? '';
-  if (!is_string($value) || strpos($value, '.') === false) return false;
-  [$exp, $sig] = explode('.', $value, 2);
-  if (!preg_match('/^\d+$/', $exp) || (int)$exp < time()) return false;
-  return hash_equals(ap_sign((int)$exp, $cfg['secret']), $sig);
-}
 
 function ap_ip_match(string $ip, string $rule): bool
 {
@@ -191,7 +158,6 @@ function ap_set_cookie(string $name, string $value, int $expires, bool $https): 
 }
 
 const AP_AVATARS = ['bounty', 'red', 'blue', 'yellow', 'green', 'purple', 'pink'];
-const AP_COLORS = ['red' => '#e50914', 'blue' => '#2f6fde', 'yellow' => '#f5b301', 'green' => '#1ea35b', 'purple' => '#7b3fe4', 'pink' => '#e0469a'];
 
 function ap_default_state(): array
 {
@@ -256,25 +222,6 @@ function ap_number($value, float $max): float
   return is_numeric($value) && is_finite((float)$value) ? min($max, max(0.0, (float)$value)) : 0.0;
 }
 
-/** Compteur d'essais du code, sous verrou : des essais simultanés sont comptés un par un. */
-function ap_attempts(callable $change)
-{
-  $handle = fopen(__DIR__ . '/.ap-attempts.json', 'c+');
-  if ($handle === false || !flock($handle, LOCK_EX)) ap_state_fail('Stockage indisponible');
-  $now = time();
-  $attempts = array_filter((array)json_decode((string)stream_get_contents($handle), true), function ($entry) use ($now) {
-    return is_array($entry) && ($entry['reset'] ?? 0) >= $now;
-  });
-  $result = $change($attempts, $now);
-  ftruncate($handle, 0);
-  rewind($handle);
-  fwrite($handle, (string)json_encode($attempts));
-  fflush($handle);
-  flock($handle, LOCK_UN);
-  fclose($handle);
-  return $result;
-}
-
 function ap_clean_profiles($input): ?array
 {
   if (!is_array($input) || count($input) < 1 || count($input) > 5) return null;
@@ -296,243 +243,35 @@ function ap_clean_profiles($input): ?array
   return $out;
 }
 
-function ap_avatar(string $avatar): string
-{
-  if ($avatar === 'bounty') return '<img src="/avatar.jpg" alt="" draggable="false">';
-  if (preg_match('/^custom:([a-f0-9]{16})$/', $avatar, $match) === 1) return '<img src="/avatars/' . $match[1] . '.jpg" alt="" draggable="false">';
-  if (preg_match('/^film:([a-z0-9-]+\.jpg)$/', $avatar, $match) === 1) return '<img src="/images/' . $match[1] . '" alt="" draggable="false" style="object-position:50% 18%">';
-  $color = AP_COLORS[$avatar] ?? AP_COLORS['red'];
-  return '<svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="' . $color . '"/><circle cx="34" cy="40" r="6" fill="#fff"/><circle cx="66" cy="40" r="6" fill="#fff"/><path d="M28 62 Q50 82 72 62" stroke="#fff" stroke-width="6" stroke-linecap="round" fill="none"/></svg>';
-}
-
-function ap_grant(array $cfg, string $cookie, bool $https, string $profile = ''): void
-{
-  $exp = time() + (int)$cfg['days'] * 86400;
-  ap_set_cookie($cookie, $exp . '.' . ap_sign($exp, $cfg['secret']), $exp, $https);
-  $known = array_column(ap_state_read()['profiles'], 'id');
-  $target = in_array($profile, $known, true) ? '/?profil=' . rawurlencode($profile) : '/';
-  header('Location: ' . $target, true, 302);
-  exit;
-}
-
-function ap_login_page(array $cfg, ?string $error, int $status): void
-{
-  http_response_code($status);
-  header('Content-Type: text/html; charset=utf-8');
-  header('Cache-Control: no-store');
-  $message = $error !== null ? htmlspecialchars($error, ENT_QUOTES, 'UTF-8') : '';
-  $open = $error !== null ? ' open' : '';
-  $shake = $error !== null ? ' shake' : '';
-  $length = max(4, min(6, (int)($cfg['pin_length'] ?? 4)));
-  $boxes = '';
-  for ($i = 1; $i <= $length; $i++) {
-    $boxes .= '<input class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-label="Chiffre ' . $i . '">';
-  }
-  $tiles = '';
-  $selected = htmlspecialchars((string)($_POST['profil'] ?? ''), ENT_QUOTES, 'UTF-8');
-  foreach (ap_state_read()['profiles'] as $index => $profile) {
-    $id = htmlspecialchars((string)$profile['id'], ENT_QUOTES, 'UTF-8');
-    $name = htmlspecialchars((string)$profile['name'], ENT_QUOTES, 'UTF-8');
-    $focus = $index === 0 ? ' autofocus' : '';
-    $tiles .= '<button class="profile" type="button" data-id="' . $id . '"' . $focus . '><span class="avatar">' . ap_avatar((string)$profile['avatar'])
-      . '</span><span class="name">' . $name . '</span><svg class="padlock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-label="Profil verrouillé"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></button>';
-  }
-  $host = htmlspecialchars((string)($_SERVER['HTTP_HOST'] ?? ''), ENT_QUOTES, 'UTF-8');
-  echo <<<HTML
-<!doctype html>
-<html lang="fr">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#141414">
-<meta property="og:type" content="website">
-<meta property="og:site_name" content="Alex Drive">
-<meta property="og:title" content="Alex Drive">
-<meta property="og:description" content="Films et séries de la maison — vidéothèque privée">
-<meta property="og:image" content="https://{$host}/og.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
-<link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<title>Alex Drive</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23141414'/%3E%3Cpath d='M18 54 L29 10 H35 L46 54 H38.5 L36.3 44 H27.7 L25.5 54 Z M29.2 37 H34.8 L32 23.5 Z' fill='%23e50914'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-*{box-sizing:border-box}
-html,body{margin:0;min-height:100%;background:#141414;color:#e5e5e5;font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-header{padding:24px 48px}
-.logo{font-family:'Bebas Neue',Impact,sans-serif;font-size:36px;letter-spacing:.06em;line-height:1}
-.logo .a{background:linear-gradient(#ff3b47,#e50914,#9d0610);-webkit-background-clip:text;background-clip:text;color:transparent}
-.logo .p{margin-left:.16em;background:linear-gradient(#fff,#9a9a9a);-webkit-background-clip:text;background-clip:text;color:transparent}
-main{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:calc(100vh - 160px);padding:0 24px 64px;animation:fade .5s ease}
-h1{margin:0;font-size:clamp(34px,5vw,58px);font-weight:500;color:#fff}
-.profiles{margin-top:40px;display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(16px,2.5vw,32px)}
-.profile{display:flex;flex-direction:column;align-items:center;gap:14px;background:none;border:0;cursor:pointer;color:#808080;font:inherit}
-.avatar{width:clamp(96px,10vw,150px);height:clamp(96px,10vw,150px);border-radius:6px;overflow:hidden;outline:3px solid transparent;transition:outline-color .2s}
-.avatar img,.avatar svg{display:block;width:100%;height:100%;object-fit:cover}
-.profile:hover .avatar,.profile:focus-visible .avatar{outline-color:#fff}
-.profile:hover .name,.profile:focus-visible .name{color:#fff}
-.name{font-size:clamp(16px,1.6vw,21px);transition:color .2s}
-.padlock{width:20px;height:20px;opacity:.7}
-.lock{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;background:#141414;animation:fade .25s ease}
-.lock.open{display:flex}
-.close{position:absolute;top:24px;right:32px;background:none;border:0;color:#fff;font-size:44px;line-height:1;cursor:pointer}
-.hint{margin:0 0 10px;color:#b3b3b3;font-size:clamp(15px,1.4vw,19px)}
-h2{margin:0 0 34px;max-width:640px;text-align:center;font-size:clamp(22px,3vw,36px);font-weight:500;color:#fff}
-.pins{display:flex;gap:14px}
-.pin{width:clamp(56px,7vw,86px);height:clamp(56px,7vw,86px);border:2px solid #fff;border-radius:6px;background:transparent;color:#fff;font-size:clamp(28px,3.5vw,44px);text-align:center;outline:none;caret-color:transparent;transition:transform .15s,border-color .15s}
-.pin:focus{transform:scale(1.08);border-color:#fff;box-shadow:0 0 0 2px rgba(255,255,255,.25)}
-.err{min-height:24px;margin:22px 0 0;color:#e87c03;font-size:16px}
-.shake .pins{animation:shake .45s}
-@keyframes shake{20%,60%{transform:translateX(-10px)}40%,80%{transform:translateX(10px)}}
-@keyframes fade{from{opacity:0}to{opacity:1}}
-@media(max-width:520px){header{padding:20px}.pins{gap:10px}}
-</style>
-</head>
-<body>
-<header><span class="logo"><span class="a">ALEX DRIVE</span></span></header>
-<main>
-<h1>Qui est-ce ?</h1>
-<div class="profiles">{$tiles}</div>
-</main>
-<div class="lock{$open}{$shake}" id="lock" role="dialog" aria-modal="true" aria-label="Code PIN">
-<button class="close" id="close" type="button" aria-label="Fermer">&times;</button>
-<p class="hint">Le verrouillage de profil est activé.</p>
-<h2>Entrez votre code PIN pour accéder à ce profil.</h2>
-<form method="post" action="/__login" id="form" autocomplete="off">
-<div class="pins">{$boxes}</div>
-<input type="hidden" name="pin" id="code">
-<input type="hidden" name="profil" id="profil" value="{$selected}">
-</form>
-<p class="err" id="err">{$message}</p>
-</div>
-<script>
-(function () {
-  var lock = document.getElementById('lock');
-  var form = document.getElementById('form');
-  var code = document.getElementById('code');
-  var boxes = Array.prototype.slice.call(document.querySelectorAll('.pin'));
-  var sent = false;
-  function reset() { boxes.forEach(function (b) { b.value = ''; }); sent = false; boxes[0].focus(); }
-  function submitIfComplete() {
-    var value = boxes.map(function (b) { return b.value; }).join('');
-    if (value.length === boxes.length && !sent) { sent = true; code.value = value; form.submit(); }
-  }
-  var profiles = Array.prototype.slice.call(document.querySelectorAll('.profile'));
-  profiles.forEach(function (tile) {
-    tile.addEventListener('click', function () {
-      document.getElementById('profil').value = tile.getAttribute('data-id') || '';
-      lock.classList.remove('shake');
-      document.getElementById('err').textContent = '';
-      lock.classList.add('open');
-      reset();
-    });
-  });
-  document.getElementById('close').addEventListener('click', function () { lock.classList.remove('open'); if (profiles[0]) profiles[0].focus(); });
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && lock.classList.contains('open')) lock.classList.remove('open'); });
-  boxes.forEach(function (box, i) {
-    box.addEventListener('input', function () {
-      box.value = box.value.replace(/\D/g, '').slice(-1);
-      if (box.value && i < boxes.length - 1) boxes[i + 1].focus();
-      submitIfComplete();
-    });
-    box.addEventListener('keydown', function (e) {
-      if (e.key === 'Backspace' && !box.value && i > 0) { e.preventDefault(); boxes[i - 1].value = ''; boxes[i - 1].focus(); }
-    });
-    box.addEventListener('paste', function (e) {
-      var text = ((e.clipboardData || window.clipboardData).getData('text') || '').replace(/\D/g, '');
-      if (!text) return;
-      e.preventDefault();
-      boxes.forEach(function (b, j) { b.value = text.charAt(j) || ''; });
-      submitIfComplete();
-    });
-  });
-  if (lock.classList.contains('open')) reset();
-})();
-</script>
-</body>
-</html>
-HTML;
-  exit;
-}
-
 $path = rawurldecode((string)(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/'));
 
-// Comptes Google (server/src/php/acces.php) ; sans identifiant Google, l'accès par code PIN reste inchangé.
-$accounts = !empty($cfg['google_id']);
-$me = null;
-if ($accounts) {
-  require __DIR__ . '/ap-acces.php';
-  ax_public_routes($cfg, $path, $https);
+// Comptes Google (server/src/php/acces.php) : seule entrée. Réglages incomplets = site fermé, jamais ouvert.
+if (empty($cfg['google_id']) || empty($cfg['google_secret']) || empty($cfg['session_secret']) || empty($cfg['admin_email'])) {
+  http_response_code(503);
+  header('Content-Type: text/plain; charset=utf-8');
+  header('Cache-Control: no-store');
+  exit('Site fermé : connexion Google non configurée.');
 }
+require __DIR__ . '/ap-acces.php';
+ax_public_routes($cfg, $path, $https);
 
 if ($path === '/__logout') {
-  ap_set_cookie($cookie, '', time() - 3600, $https);
-  if ($accounts) {
-    ap_set_cookie(AX_COOKIE, '', time() - 3600, $https);
-    ap_set_cookie(AX_WAIT, '', time() - 3600, $https);
-  }
+  ap_set_cookie(AX_COOKIE, '', time() - 3600, $https);
+  ap_set_cookie(AX_WAIT, '', time() - 3600, $https);
   header('Location: /', true, 302);
   exit;
 }
 
-if (!$accounts && strpos($path, '/__acces/') === 0) {
-  $token = substr($path, strlen('/__acces/'));
-  if (isset($cfg['access']) && hash_equals((string)$cfg['access'], $token)) ap_grant($cfg, $cookie, $https);
-  usleep(500000);
-  ap_login_page($cfg, 'Lien d’accès invalide.', 403);
-}
-
-if ($path === '/__login') {
-  if ($accounts || ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
-    header('Location: /', true, 302);
-    exit;
-  }
-  $ip = 'ip:' . (string)($_SERVER['REMOTE_ADDR'] ?? 'inconnu');
-  // L'essai est compté avant d'être vérifié : en envoyer beaucoup à la fois n'en donne pas plus.
-  $blocked = ap_attempts(function (array &$attempts, int $now) use ($ip): ?string {
-    $entry = $attempts[$ip] ?? ['count' => 0, 'reset' => $now + 900];
-    $global = $attempts['global'] ?? ['count' => 0, 'reset' => $now + 3600];
-    if ($entry['count'] >= 5) return 'Trop d’essais. Réessayez dans 15 minutes.';
-    if ($global['count'] >= 40) return 'Profil temporairement verrouillé. Réessayez dans 1 heure.';
-    $entry['count']++;
-    $global['count']++;
-    $attempts[$ip] = $entry;
-    $attempts['global'] = $global;
-    return null;
-  });
-  if ($blocked !== null) ap_login_page($cfg, $blocked, 429);
-
-  $pin = is_string($_POST['pin'] ?? null) ? preg_replace('/\D/', '', $_POST['pin']) : '';
-  $hash = hash_pbkdf2('sha256', (string)$pin, $cfg['salt'], (int)$cfg['iterations'], 64);
-  if ($pin !== '' && $cfg['hash'] !== '' && hash_equals($cfg['hash'], $hash)) {
-    ap_attempts(function (array &$attempts) use ($ip): void {
-      unset($attempts[$ip]);
-      if (isset($attempts['global'])) $attempts['global']['count'] = max(0, $attempts['global']['count'] - 1);
-    });
-    ap_grant($cfg, $cookie, $https, is_string($_POST['profil'] ?? null) ? $_POST['profil'] : '');
-  }
-  usleep(400000);
-  ap_login_page($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
-}
-
 $public = ['/avatar.jpg', '/favicon.svg', '/robots.txt', '/og.png', '/apple-touch-icon.png', '/icon-512.png', '/manifest.webmanifest'];
-$isPublic = in_array($path, $public, true) || !$accounts && preg_match('#^/avatars/[a-f0-9]{16}\.jpg$#', $path) === 1;
-if (!$isPublic && !$accounts && preg_match('#^/images/([a-z0-9-]+\.jpg)$#', $path, $match) === 1) {
-  $isPublic = in_array('film:' . $match[1], array_column(ap_state_read()['profiles'], 'avatar'), true);
-}
-if ($accounts && !$isPublic) $me = ax_context($cfg, ax_state());
-if (!$isPublic && ($accounts ? $me === null : !ap_is_authed($cfg, $cookie) && !ap_is_home($cfg))) {
+$isPublic = in_array($path, $public, true);
+$me = $isPublic ? null : ax_context($cfg, ax_state());
+if (!$isPublic && $me === null) {
   $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-  if ($accounts && strpos($path, '/__api/') !== 0 && ($ext === '' || $ext === 'html')) {
+  if (strpos($path, '/__api/') !== 0 && ($ext === '' || $ext === 'html')) {
     $who = ax_open($cfg, 'attente', $_COOKIE[AX_WAIT] ?? null);
     if ($who !== null) ax_waiting_page($cfg, ax_state(), $who, $https);
     ax_login_page($cfg);
   }
-  if ($accounts) $ext = 'json';
-  if ($ext === '' || $ext === 'html') ap_login_page($cfg, null, 200);
   http_response_code(401);
   header('Content-Type: application/json; charset=utf-8');
   header('Cache-Control: no-store');
@@ -545,18 +284,15 @@ if (strpos($path, '/__api/') === 0) {
   header('Cache-Control: no-store');
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
   if ($path === '/__api/state' && $method === 'GET') {
-    $state = ap_state_read();
-    if ($accounts) $state = ax_public_state($cfg, $state, $me);
-    unset($state['access']);
-    echo json_encode($state, JSON_UNESCAPED_UNICODE);
+    echo json_encode(ax_public_state($cfg, ap_state_read(), $me), JSON_UNESCAPED_UNICODE);
     exit;
   }
-  if ($accounts && $path === '/__api/access' && $method === 'GET') {
+  if ($path === '/__api/access' && $method === 'GET') {
     echo json_encode(ax_overview($cfg, ap_state_read(), $me), JSON_UNESCAPED_UNICODE);
     exit;
   }
   // Synchro et sons citent les titres de toute la bibliothèque : réservés à ceux qui la voient en entier.
-  if ($accounts && !$me['full'] && ($path === '/__api/cloud' || $path === '/__api/son')) {
+  if (!$me['full'] && ($path === '/__api/cloud' || $path === '/__api/son')) {
     echo $path === '/__api/cloud' ? '{"enabled":false}' : '{"pending":0,"toStore":0,"next":null}';
     exit;
   }
@@ -605,17 +341,7 @@ if (strpos($path, '/__api/') === 0) {
     exit;
   }
   if ($path === '/__api/avatars' && $method === 'GET') {
-    if ($accounts) {
-      echo json_encode(['avatars' => ax_avatars(ap_state_read(), $me)]);
-      exit;
-    }
-    $files = (array)glob(__DIR__ . '/avatars/*.jpg');
-    usort($files, function ($a, $b) { return (int)@filemtime((string)$b) <=> (int)@filemtime((string)$a); });
-    $avatars = [];
-    foreach ($files as $file) {
-      if (is_string($file) && preg_match('/^([a-f0-9]{16})\.jpg$/', basename($file), $match) === 1) $avatars[] = 'custom:' . $match[1];
-    }
-    echo json_encode(['avatars' => $avatars]);
+    echo json_encode(['avatars' => ax_avatars(ap_state_read(), $me)]);
     exit;
   }
   if ($method !== 'POST' || stripos((string)($_SERVER['CONTENT_TYPE'] ?? ''), 'application/json') !== 0) {
@@ -630,31 +356,13 @@ if (strpos($path, '/__api/') === 0) {
     exit;
   }
 
-  if ($accounts && $path === '/__api/access') {
+  if ($path === '/__api/access') {
     echo json_encode(ax_action($cfg, $me, $body), JSON_UNESCAPED_UNICODE);
     exit;
   }
 
   if ($path === '/__api/profiles') {
-    if ($accounts) {
-      ax_save_profiles($me, $body['profiles'] ?? null);
-      exit;
-    }
-    $profiles = ap_clean_profiles($body['profiles'] ?? null);
-    if ($profiles === null) {
-      http_response_code(400);
-      echo '{"error":"Profils invalides (1 à 5, nom de 1 à 20 caractères)"}';
-      exit;
-    }
-    ap_state_update(function (array $state) use ($profiles): array {
-      $state['profiles'] = $profiles;
-      $ids = array_column($profiles, 'id');
-      foreach (array_keys($state['data']) as $id) {
-        if (!in_array($id, $ids, true)) unset($state['data'][$id]);
-      }
-      return $state;
-    });
-    echo '{"ok":true}';
+    ax_save_profiles($me, $body['profiles'] ?? null);
     exit;
   }
 
@@ -665,18 +373,7 @@ if (strpos($path, '/__api/') === 0) {
       echo '{"error":"Image inconnue"}';
       exit;
     }
-    if ($accounts) {
-      ax_avatar_delete($me, $avatar);
-      exit;
-    }
-    @unlink(__DIR__ . '/avatars/' . $match[1] . '.jpg');
-    ap_state_update(function (array $state) use ($avatar): array {
-      foreach ($state['profiles'] as $index => $profile) {
-        if (($profile['avatar'] ?? '') === $avatar) $state['profiles'][$index]['avatar'] = 'red';
-      }
-      return $state;
-    });
-    echo '{"ok":true}';
+    ax_avatar_delete($me, $avatar);
     exit;
   }
 
@@ -710,13 +407,13 @@ if (strpos($path, '/__api/') === 0) {
       echo '{"error":"Enregistrement de l’image impossible"}';
       exit;
     }
-    if ($accounts) ax_avatar_added($me, 'custom:' . $hash);
+    ax_avatar_added($me, 'custom:' . $hash);
     echo json_encode(['avatar' => 'custom:' . $hash]);
     exit;
   }
 
   $profileId = (string)($body['profile'] ?? '');
-  if (!in_array($profileId, $accounts ? $me['profiles'] : array_column(ap_state_read()['profiles'], 'id'), true)) {
+  if (!in_array($profileId, $me['profiles'], true)) {
     http_response_code(404);
     echo '{"error":"Profil inconnu"}';
     exit;
@@ -784,7 +481,7 @@ if (preg_match('/\.php$/i', $rel)) {
   exit;
 }
 
-if ($accounts && !$isPublic && !$me['full']) {
+if (!$isPublic && !$me['full']) {
   // Comparaison sur le vrai fichier : « /./catalog.json » ou une casse différente ne contournent pas le filtre.
   $real = strtolower(basename($rel));
   if ($real === 'catalog.json') {
@@ -852,7 +549,7 @@ if ($ext === 'm4a') {
   }
 }
 header('Content-Length: ' . (string)($end - $start + 1));
-if ($ext === 'html' && $accounts) {
+if ($ext === 'html') {
   // Seuls le site, les polices Google, les bandes-annonces YouTube et les vidéos en HTTPS (Freebox) sont autorisés.
   header("Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
     . "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' https: blob:; connect-src 'self' blob: data:; "

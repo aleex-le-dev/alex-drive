@@ -209,7 +209,7 @@ await fs.rm(stageDir, { recursive: true, force: true });
 await fs.mkdir(stageDir, { recursive: true });
 await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
 const homeIps = await resolveHomeIps();
-log(`${config.googleClientId ? 'Réseau de votre espace' : 'Accès sans code depuis la maison'} : ${homeIps.join(', ') || '(aucune IP détectée)'}`);
+log(`Réseau de votre espace : ${homeIps.join(', ') || '(aucune IP détectée)'}`);
 await fs.writeFile(path.join(stageDir, 'ap-config.php'), configPhp(vitrineSecrets(), homeIps));
 await fs.writeFile(path.join(stageDir, 'gate.php'), gatePhp);
 await fs.writeFile(path.join(stageDir, '.htaccess'), htaccess);
@@ -348,7 +348,7 @@ try {
 
   log(`Publication terminée : ${items.length} titres, ${Object.keys(links).length} liens de téléchargement.`);
   const siteUrl = config.siteUrl.replace(/\/+$/, '');
-  console.log(`\n[deploy] Site : ${siteUrl} — ${config.googleClientId ? 'connexion Google, sur invitation' : `sans code depuis la maison, code PIN (${config.vitrinePin.length} chiffres) à distance`}.\n`);
+  console.log(`\n[deploy] Site : ${siteUrl} — connexion Google, sur invitation.\n`);
 } catch (error) {
   console.error(`[deploy] Échec FTP : ${errorMessage(error)}`);
   process.exitCode = 1;

@@ -15,14 +15,12 @@ import { configPhp, gatePhp, vitrineSecrets } from '../src/lib/vitrine.js';
 const PHP = process.env.PHP_BIN || 'php';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alexflix-test-'));
 const G = root + '/google',
-  LEGACY = root + '/pin';
-/** Le serveur PHP intégré ne traite qu'une requête à la fois : plusieurs ports pour de vrais essais simultanés. */
+  FERME = root + '/ferme';
 const PORTS = [8091];
-const PIN_PORTS = [8092, 8093, 8094, 8095, 8096, 8097];
+const FERME_PORT = 8092;
 Object.assign(config, {
   siteUrl: 'https://test.example',
   adminEmail: 'alex@test.example',
-  vitrinePin: '1234',
   jwtSecret: '0123456789'.repeat(4),
   googleClientSecret: 'sec'
 });
@@ -107,7 +105,7 @@ function stage(out, googleId) {
   );
 }
 stage(G, 'cid');
-stage(LEGACY, '');
+stage(FERME, '');
 
 let bad = 0,
   n = 0;
@@ -142,7 +140,7 @@ const serve = (dir, port) =>
   spawn(PHP, [...(process.env.PHP_INI ? ['-c', process.env.PHP_INI] : []), '-S', '127.0.0.1:' + port, '-t', dir, dir + '/router.php'], {
     stdio: 'ignore'
   });
-const servers = [...PORTS.map((p) => serve(G, p)), ...PIN_PORTS.map((p) => serve(LEGACY, p))];
+const servers = [...PORTS.map((p) => serve(G, p)), serve(FERME, FERME_PORT)];
 servers.forEach((p) =>
   p.on('error', (e) => {
     console.error('PHP introuvable (PHP_BIN) :', e.message);
@@ -209,16 +207,11 @@ class U {
 }
 const T = (u) => u.split('/').pop();
 try {
-  // Mode PIN inchangé
-  const h = new U('9.9.9.9', 8092);
-  let x = await h.state();
-  ok(x.j.profiles.length === 3 && !x.j.account, 'pin: maison');
-  const e = new U('1.1.1.1', 8092);
-  ok((await e.r('/catalog.json')).s === 401, 'pin: dehors bloqué');
-  ok((await e.form('/__login', { pin: '1234', profil: 'lea-1' })).l === '/?profil=lea-1', 'pin: ouvre');
-  ok((await e.state()).j.data['lea-1'].favorites[0] === 'movie-2', 'pin: données');
-  ok((await e.post('/__api/favorites', { profile: 'lea-1', favorites: ['movie-1'] })).s === 200, 'pin: écrit');
-  ok((await e.act({ action: 'invite' })).s !== 200, 'pin: pas d’accès admin');
+  // Google non configuré : site fermé, même à la maison
+  let x;
+  for (const ip of ['9.9.9.9', '1.1.1.1'])
+    for (const p of ['/', '/catalog.json', '/__api/state', '/index.html'])
+      ok((await new U(ip, FERME_PORT).r(p)).s === 503, 'fermé ' + ip + ' ' + p);
   // Entrée
   const v = new U('1.1.1.1');
   x = await v.r('/');
@@ -228,11 +221,7 @@ try {
   const home = new U('9.9.9.9');
   ok((await home.r('/catalog.json')).s === 401, 'maison sans compte bloquée');
   x = await v.form('/__login', { pin: '1234' });
-  ok(x.l === '/' && !v.c.ap_compte && !v.c.ap_vitrine && (await v.state()).s === 401, 'plus aucun code');
-  // L'ancien cookie PIN n'ouvre rien
-  const old = new U('1.1.1.1');
-  old.c = e.c;
-  ok((await old.state()).s === 401, 'ancien cookie refusé');
+  ok(!v.c.ap_compte && !v.c.ap_vitrine && !/Code PIN/.test(x.t) && (await v.state()).s === 401, 'plus aucun code');
   // Admin
   const A = new U('5.5.5.5');
   x = await A.google('alex');
@@ -436,11 +425,6 @@ try {
   for (let i = 10; i < 28; i++) fs.writeFileSync(G + `/.ap-sauve-2020-01-${i}.json`, '{}');
   await A.post('/__api/favorites', { profile: 'alex', favorites: ['movie-1'] });
   ok(daily().length === 14, '14 jours gardés');
-  // Essais simultanés du code
-  const burst = await Promise.all(
-    Array.from({ length: 30 }, (_, i) => new U('3.3.3.9', PIN_PORTS[i % PIN_PORTS.length]).form('/__login', { pin: '222222' }))
-  );
-  ok(burst.filter((r) => r.s === 401).length === 5, '5 essais simultanés au plus');
   // Se déconnecter ne ferme que l'appareil utilisé
   const A2 = new U('5.5.5.9');
   await A2.google('alex');

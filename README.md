@@ -38,7 +38,7 @@
 
 ## ✦ L'expérience
 
-- **Qui est-ce ?** : écran de profils, accès direct depuis la maison, code PIN à distance, **profil enfant** (animation et films familiaux uniquement)
+- **Qui est-ce ?** : écran de profils, connexion Google sur invitation, **profil enfant** (animation et films familiaux uniquement)
 - **Comptes Google** (facultatif) : un espace par foyer, sur invitation ; chacun ne voit que son profil. Activé par `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` et `ADMIN_EMAIL` dans `.env` (`server/src/php/acces.php`)
 - **Bannière plein écran** qui défile toute seule, rangées horizontales fluides (souris, tactile, pavé tactile)
 - **Catégories = tes dossiers** : ton rangement sur le disque devient le catalogue, sagas rangées dans l'ordre, séries détectées via TMDB
@@ -64,7 +64,7 @@ Le site ne peut ni ajouter ni supprimer de fichiers sur le disque : pour ajouter
 ## ✦ Démarrage
 
 ```powershell
-Copy-Item .env.example .env   # renseigner TMDB, Freebox, FTP, code PIN
+Copy-Item .env.example .env   # renseigner TMDB, Freebox, FTP, connexion Google
 npm run setup
 npm run dev                   # http://localhost:5173
 ```
@@ -96,7 +96,7 @@ Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, le site se met à 
 
 ## ✦ Sécurité
 
-Aucun identifiant dans le dépôt : tout est dans `.env` et `data/` (ignorés par Git). Site non indexé, HTTPS forcé, PIN limité en tentatives.
+Aucun identifiant dans le dépôt : tout est dans `.env` et `data/` (ignorés par Git). Site non indexé, HTTPS forcé, connexion Google sur invitation.
 
 Tests du portail d'accès : `npm test` (PHP 8 avec curl, mbstring, openssl et gd ; `PHP_BIN` et `PHP_INI` s'il n'est pas dans le PATH).
 

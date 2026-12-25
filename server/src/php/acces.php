@@ -2,7 +2,7 @@
 /**
  * AlexFlix — comptes Google, espaces par foyer et invitations (publié sous ap-acces.php par npm run deploy).
  *
- * Actif seulement si GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET sont renseignés ; sinon gate.php garde l'accès par code PIN.
+ * Seule entrée du site : sans GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET et ADMIN_EMAIL, gate.php ferme le site.
  *
  * Tout est rangé dans .ap-state.json, sous « access » (profils et reprises restent au même endroit qu'avant) :
  *   adminProfile  profil d'Alex, impossible à supprimer
