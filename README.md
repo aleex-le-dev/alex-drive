@@ -16,6 +16,26 @@
 
 ---
 
+## ✦ Aperçu
+
+![Accueil : bannière plein écran d'une série](docs/captures/accueil.jpg)
+
+| Reprise de lecture et Ma liste | Épisodes par saison |
+|---|---|
+| ![Rangées d'affiches avec progression de lecture](docs/captures/rangees.jpg) | ![Fiche d'une série avec ses épisodes](docs/captures/episodes.jpg) |
+| **Profils** | **Recherche instantanée** |
+| ![Écran de choix du profil](docs/captures/profils.jpg) | ![Résultats de recherche](docs/captures/recherche.jpg) |
+
+**Sur mobile**
+
+<p align="center">
+  <img src="docs/captures/mobile-accueil.jpg" width="30%" alt="Accueil sur mobile">
+  <img src="docs/captures/mobile-rangees.jpg" width="30%" alt="Rangées d'affiches sur mobile">
+  <img src="docs/captures/mobile-fiche.jpg" width="30%" alt="Fiche d'un film sur mobile">
+</p>
+
+<sub>Interface réelle, avec un catalogue de démonstration : films, séries, noms et affiches sont fictifs.</sub>
+
 ## ✦ L'expérience
 
 - **Qui est-ce ?** : écran de profils, accès direct depuis la maison, code PIN à distance, **profil enfant** (animation et films familiaux uniquement)
