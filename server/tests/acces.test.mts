@@ -245,7 +245,10 @@ try {
   ok(o.spaces[0].freeProfiles.length === 2, 'deux profils à rattacher');
   // Mauvais retours Google
   const z = new U('2.2.2.2');
-  ok((await z.google('zed', null, { st: 'faux' })).s === 400, 'state faux');
+  x = await z.google('zed', null, { st: 'faux' });
+  ok(x.l === '/__google/echec' && !z.c.ap_compte, 'state faux');
+  x = await z.r('/__google/echec');
+  ok(x.s === 400 && /pas allée au bout/.test(x.t) && (await z.state()).s === 401, 'échec: page');
   ok((await z.google('zed', null, { nonce: 'x' })).s === 502, 'nonce faux');
   ok((await z.google('zed', null, { aud: 'autre' })).s === 502, 'aud faux');
   ok((await z.google('zed', null, { email: 'alex@test.example', email_verified: false })).s === 502, 'email non vérifié');
@@ -319,7 +322,17 @@ try {
   ok((await A.act({ action: 'invite-member' })).s === 409, 'ami: plus de place');
   const am = new U('6.6.6.6');
   ok(/créer votre profil/.test((await am.r('/__invitation/' + at)).t), 'ami: page');
+  // Connexion coupée : l'invitation n'est ni perdue ni consommée
+  x = await am.google('tom', at, { st: 'faux' });
+  ok(x.l === '/__invitation/' + at + '?reprise=1', 'ami: coupure, invitation gardée');
+  x = await am.r(x.l);
+  ok(x.s === 200 && /pas allée au bout/.test(x.t) && x.t.includes('?invitation=' + at), 'ami: peut réessayer');
   ok((await am.google('tom', at)).l === '/', 'ami: entre');
+  // Retour de Google chargé deux fois, ou lien rouvert : déjà connecté, on entre
+  x = await am.r('/__google/retour?code=x&state=y');
+  ok(x.l === '/__google/echec' && (await am.r(x.l)).l === '/', 'ami: double retour');
+  ok((await am.r('/__invitation/' + at)).l === '/', 'ami: lien rouvert');
+  ok((await new U('6.6.6.8').r('/__invitation/' + at)).s === 410, 'ami: lien usé pour un autre');
   x = (await am.state()).j;
   ok(
     x.profiles.length === 1 && x.profiles[0].name === 'tom' && !x.data.alex && !x.account.admin && !x.account.owner && !x.account.askNetwork,

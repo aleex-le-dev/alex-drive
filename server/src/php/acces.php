@@ -17,6 +17,7 @@ declare(strict_types=1);
 const AX_COOKIE = 'ap_compte';
 const AX_FLOW = 'ap_google';
 const AX_WAIT = 'ap_attente';
+const AX_RETRY = 'La connexion n’est pas allée au bout. Réessayez.';
 const AX_MAX_PROFILES = 5;
 const AX_INVITE_TTL = 7 * 86400;
 const AX_REQUEST_TTL = 7 * 86400;
@@ -297,7 +298,7 @@ function ax_google_start(array $cfg, bool $https): void
   $flow = ['state' => ax_b64(random_bytes(24)), 'nonce' => ax_b64(random_bytes(24)), 'verifier' => ax_b64(random_bytes(48))];
   $invite = $_GET['invitation'] ?? '';
   if (is_string($invite) && preg_match('/^[a-f0-9]{48}$/', $invite)) $flow['invite'] = $invite;
-  ap_set_cookie(AX_FLOW, ax_seal($cfg, 'google', $flow, 900), time() + 900, $https);
+  ap_set_cookie(AX_FLOW, ax_seal($cfg, 'google', $flow, 3600), time() + 3600, $https);
   ax_redirect('https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
     'client_id' => $cfg['google_id'], 'redirect_uri' => ax_callback_url($cfg), 'response_type' => 'code', 'scope' => 'openid email profile',
     'state' => $flow['state'], 'nonce' => $flow['nonce'], 'code_challenge' => ax_b64(hash('sha256', $flow['verifier'], true)),
@@ -330,7 +331,8 @@ function ax_google_return(array $cfg, bool $https): void
   $state = $_GET['state'] ?? '';
   $code = $_GET['code'] ?? '';
   if ($flow === null || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($flow['state'], $state)) {
-    ax_login_page($cfg, 'Connexion interrompue. Réessayez.', 400);
+    // Souvent un retour chargé deux fois : la page suivante voit si le premier a déjà connecté la personne. L'invitation reste sous la main.
+    ax_redirect(isset($flow['invite']) ? '/__invitation/' . $flow['invite'] . '?reprise=1' : '/__google/echec');
   }
   $who = ax_google_identity($cfg, $flow, $code);
   if ($who === null) ax_login_page($cfg, 'Google n’a pas confirmé ce compte. Réessayez.', 502);
@@ -762,13 +764,21 @@ function ax_public_routes(array $cfg, string $path, bool $https): void
     ax_state();
     ax_google_return($cfg, $https);
   }
+  if ($path === '/__google/echec') {
+    if (ax_context($cfg, ax_state()) !== null) ax_redirect('/');
+    ax_login_page($cfg, AX_RETRY . ' Si vous avez une invitation, rouvrez son lien dans Safari ou Chrome.', 400);
+  }
   if ($path === '/__rejoindre') ax_join($cfg, $https);
   if (preg_match('#^/__invitation/([a-f0-9]{48})$#', $path, $match) === 1) {
-    $invite = ax_state()['access']['invites']['i' . hash('sha256', $match[1])] ?? null;
-    if ($invite === null || $invite['exp'] < time()) ax_login_page($cfg, 'Cette invitation a expiré ou a déjà servi. Demandez-en une nouvelle.', 410);
+    $state = ax_state();
+    $invite = $state['access']['invites']['i' . hash('sha256', $match[1])] ?? null;
+    $gone = $invite === null || $invite['exp'] < time();
+    // Lien rouvert après usage, ou reprise d'une connexion déjà réussie : on entre.
+    if (($gone || isset($_GET['reprise'])) && ax_context($cfg, $state) !== null) ax_redirect('/');
+    if ($gone) ax_login_page($cfg, 'Cette invitation a expiré ou a déjà servi. Demandez-en une nouvelle.', 410);
     $text = $invite['kind'] === 'profile'
       ? 'Connectez-vous une fois avec Google pour retrouver votre profil, avec votre liste et vos lectures en cours.'
       : ($invite['kind'] === 'member' ? 'Connectez-vous avec Google pour créer votre profil.' : 'Connectez-vous avec Google pour créer votre espace.');
-    ax_page('Vous êtes invité', "<p>{$text}</p>" . ax_google_button($match[1]));
+    ax_page('Vous êtes invité', (isset($_GET['reprise']) ? '<p class="err" role="alert">' . AX_RETRY . '</p>' : '') . "<p>{$text}</p>" . ax_google_button($match[1]));
   }
 }
