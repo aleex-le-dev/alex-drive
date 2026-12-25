@@ -209,10 +209,11 @@ await fs.rm(stageDir, { recursive: true, force: true });
 await fs.mkdir(stageDir, { recursive: true });
 await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
 const homeIps = await resolveHomeIps();
-log(`Accès sans code depuis la maison : ${homeIps.join(', ') || '(aucune IP détectée)'}`);
+log(`${config.googleClientId ? 'Réseau de votre espace' : 'Accès sans code depuis la maison'} : ${homeIps.join(', ') || '(aucune IP détectée)'}`);
 await fs.writeFile(path.join(stageDir, 'ap-config.php'), configPhp(vitrineSecrets(), homeIps));
 await fs.writeFile(path.join(stageDir, 'gate.php'), gatePhp);
 await fs.writeFile(path.join(stageDir, '.htaccess'), htaccess);
+await fs.copyFile(new URL('./php/acces.php', import.meta.url), path.join(stageDir, 'ap-acces.php'));
 
 /** Synchro directe : adresse HTTPS de la Freebox reprise des liens publiés, jeton d'application déjà autorisé. */
 async function prepareCloudSync(): Promise<boolean> {
@@ -307,7 +308,8 @@ try {
   await connect();
   await withRetry('racine', () => client.ensureDir(remoteRoot));
 
-  for (const name of ['ap-config.php', 'gate.php', '.htaccess']) await upload(path.join(stageDir, name), remotePath(name));
+  // .htaccess et module des comptes d'abord : le portail ne doit jamais s'activer sans eux.
+  for (const name of ['.htaccess', 'ap-acces.php', 'gate.php', 'ap-config.php']) await upload(path.join(stageDir, name), remotePath(name));
   log('Passerelle d’accès privée en place.');
   if (cloudReady) {
     for (const name of cloudFiles) await upload(path.join(stageDir, name), remotePath(name));
@@ -346,7 +348,7 @@ try {
 
   log(`Publication terminée : ${items.length} titres, ${Object.keys(links).length} liens de téléchargement.`);
   const siteUrl = config.siteUrl.replace(/\/+$/, '');
-  console.log(`\n[deploy] Site : ${siteUrl} — sans code depuis la maison, code PIN (${config.vitrinePin.length} chiffres) à distance.\n`);
+  console.log(`\n[deploy] Site : ${siteUrl} — ${config.googleClientId ? 'connexion Google, sur invitation' : `sans code depuis la maison, code PIN (${config.vitrinePin.length} chiffres) à distance`}.\n`);
 } catch (error) {
   console.error(`[deploy] Échec FTP : ${errorMessage(error)}`);
   process.exitCode = 1;

@@ -9,6 +9,8 @@ export interface VitrineSecrets {
   access: string;
   days: number;
   pinLength: number;
+  /** Signe les sessions Google : indépendant du code, le changer ne déconnecte personne d'autre. */
+  sessionSecret: string;
 }
 
 async function publicIp(url: string): Promise<string | null> {
@@ -52,10 +54,13 @@ export async function resolveHomeIps(): Promise<string[]> {
 export function vitrineSecrets(): VitrineSecrets {
   const iterations = 150000;
   const salt = crypto.createHmac('sha256', config.jwtSecret).update('alexflix-vitrine-salt').digest('hex').slice(0, 32);
-  const hash = crypto.pbkdf2Sync(config.vitrinePin, salt, iterations, 32, 'sha256').toString('hex');
+  // Avec Google, l'ancien PIN (connu des invités) n'ouvre plus rien : seul ADMIN_PIN, facultatif, ouvre le profil d'Alex.
+  const pin = config.googleClientId ? config.adminPin : config.vitrinePin;
+  const hash = pin ? crypto.pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex') : '';
   const secret = crypto.createHmac('sha256', config.jwtSecret).update(`alexflix-vitrine-cookie|${hash}`).digest('hex');
   const access = crypto.createHmac('sha256', secret).update('alexflix-access-link').digest('hex').slice(0, 40);
-  return { hash, salt, iterations, secret, access, days: config.vitrineSessionDays, pinLength: config.vitrinePin.length };
+  const sessionSecret = crypto.createHmac('sha256', config.jwtSecret).update('alexflix-comptes').digest('hex');
+  return { hash, salt, iterations, secret, access, days: config.vitrineSessionDays, pinLength: pin.length, sessionSecret };
 }
 
 export function configPhp(secrets: VitrineSecrets, homeIps: string[]): string {
@@ -71,6 +76,12 @@ return [
   'days' => ${secrets.days},
   'pin_length' => ${secrets.pinLength},
   'home' => [${home}],
+  'session_secret' => '${secrets.sessionSecret}',
+  'google_id' => ${phpString(config.googleClientId)},
+  'google_secret' => ${phpString(config.googleClientSecret)},
+  'google_token_url' => 'https://oauth2.googleapis.com/token',
+  'admin_email' => ${phpString(config.adminEmail)},
+  'site' => ${phpString(config.siteUrl.replace(/\/+$/, ''))},
 ];
 `;
 }
@@ -112,7 +123,7 @@ DirectoryIndex gate.php
   RewriteRule ^gate\.php$ - [L]
   RewriteRule ^ gate.php [L,QSA]
 </IfModule>
-<FilesMatch "^(ap-config\.php|ap-cloud\.php|ap-cloud-lib\.php|ap-son\.php|\.ap-.*)$">
+<FilesMatch "^(ap-config\.php|ap-cloud\.php|ap-cloud-lib\.php|ap-son\.php|ap-acces\.php|\.ap-.*)$">
   Require all denied
 </FilesMatch>
 `;
@@ -194,7 +205,15 @@ function ap_state_file(): string
 
 function ap_state_read(): array
 {
-  $raw = is_file(ap_state_file()) ? @file_get_contents(ap_state_file()) : false;
+  // Verrou partagé : jamais de lecture pendant une écriture.
+  $handle = is_file(ap_state_file()) ? @fopen(ap_state_file(), 'r') : false;
+  $raw = false;
+  if ($handle !== false) {
+    flock($handle, LOCK_SH);
+    $raw = stream_get_contents($handle);
+    flock($handle, LOCK_UN);
+    fclose($handle);
+  }
   $state = $raw ? json_decode((string)$raw, true) : null;
   if (!is_array($state) || empty($state['profiles']) || !is_array($state['profiles'])) $state = ap_default_state();
   if (!isset($state['data']) || !is_array($state['data'])) $state['data'] = [];
@@ -212,6 +231,12 @@ function ap_state_update(callable $mutate): array
   flock($handle, LOCK_EX);
   $raw = stream_get_contents($handle);
   $state = $raw ? json_decode((string)$raw, true) : null;
+  if ($raw && !is_array($state)) {
+    // Fichier abîmé : ne surtout pas l'écraser par un état vide.
+    http_response_code(500);
+    echo '{"error":"Profils illisibles"}';
+    exit;
+  }
   if (!is_array($state) || empty($state['profiles'])) $state = ap_default_state();
   if (!isset($state['data']) || !is_array($state['data'])) $state['data'] = [];
   $state = $mutate($state);
@@ -409,13 +434,30 @@ HTML;
 
 $path = rawurldecode((string)(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/'));
 
+// Comptes Google (server/src/php/acces.php) ; sans identifiant Google, l'accès par code PIN reste inchangé.
+$accounts = !empty($cfg['google_id']);
+$me = null;
+if ($accounts) {
+  require __DIR__ . '/ap-acces.php';
+  ax_public_routes($cfg, $path, $https);
+}
+function ap_refuse(array $cfg, string $message, int $status): void
+{
+  if (!empty($cfg['google_id'])) ax_login_page($cfg, $message, $status);
+  ap_login_page($cfg, $message, $status);
+}
+
 if ($path === '/__logout') {
   ap_set_cookie($cookie, '', time() - 3600, $https);
+  if ($accounts) {
+    ap_set_cookie(AX_COOKIE, '', time() - 3600, $https);
+    ap_set_cookie(AX_WAIT, '', time() - 3600, $https);
+  }
   header('Location: /', true, 302);
   exit;
 }
 
-if (strpos($path, '/__acces/') === 0) {
+if (!$accounts && strpos($path, '/__acces/') === 0) {
   $token = substr($path, strlen('/__acces/'));
   if (isset($cfg['access']) && hash_equals((string)$cfg['access'], $token)) ap_grant($cfg, $cookie, $https);
   usleep(500000);
@@ -436,14 +478,15 @@ if ($path === '/__login') {
   }
   $entry = $attempts[$ip] ?? ['count' => 0, 'reset' => $now + 900];
   $global = $attempts['global'] ?? ['count' => 0, 'reset' => $now + 3600];
-  if ($entry['count'] >= 5) ap_login_page($cfg, 'Trop d’essais. Réessayez dans 15 minutes.', 429);
-  if ($global['count'] >= 40) ap_login_page($cfg, 'Profil temporairement verrouillé. Réessayez dans 1 heure.', 429);
+  if ($entry['count'] >= 5) ap_refuse($cfg, 'Trop d’essais. Réessayez dans 15 minutes.', 429);
+  if ($global['count'] >= 40) ap_refuse($cfg, 'Profil temporairement verrouillé. Réessayez dans 1 heure.', 429);
 
   $pin = preg_replace('/\D/', '', (string)($_POST['pin'] ?? ''));
   $hash = hash_pbkdf2('sha256', (string)$pin, $cfg['salt'], (int)$cfg['iterations'], 64);
-  if ($pin !== '' && hash_equals($cfg['hash'], $hash)) {
+  if ($pin !== '' && $cfg['hash'] !== '' && hash_equals($cfg['hash'], $hash)) {
     unset($attempts[$ip]);
     @file_put_contents($attemptsFile, json_encode($attempts), LOCK_EX);
+    if ($accounts) ax_grant($cfg, 'pin', ax_pin_epoch($cfg), $https);
     ap_grant($cfg, $cookie, $https, (string)($_POST['profil'] ?? ''));
   }
   $entry['count']++;
@@ -452,16 +495,23 @@ if ($path === '/__login') {
   $attempts['global'] = $global;
   @file_put_contents($attemptsFile, json_encode($attempts), LOCK_EX);
   usleep(400000);
-  ap_login_page($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
+  ap_refuse($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
 }
 
 $public = ['/avatar.jpg', '/favicon.svg', '/robots.txt', '/og.png', '/apple-touch-icon.png', '/icon-512.png', '/manifest.webmanifest'];
-$isPublic = in_array($path, $public, true) || preg_match('#^/avatars/[a-f0-9]{16}\.jpg$#', $path) === 1;
-if (!$isPublic && preg_match('#^/images/([a-z0-9-]+\.jpg)$#', $path, $match) === 1) {
+$isPublic = in_array($path, $public, true) || !$accounts && preg_match('#^/avatars/[a-f0-9]{16}\.jpg$#', $path) === 1;
+if (!$isPublic && !$accounts && preg_match('#^/images/([a-z0-9-]+\.jpg)$#', $path, $match) === 1) {
   $isPublic = in_array('film:' . $match[1], array_column(ap_state_read()['profiles'], 'avatar'), true);
 }
-if (!$isPublic && !ap_is_authed($cfg, $cookie) && !ap_is_home($cfg)) {
+if ($accounts && !$isPublic) $me = ax_context($cfg, ax_state());
+if (!$isPublic && ($accounts ? $me === null : !ap_is_authed($cfg, $cookie) && !ap_is_home($cfg))) {
   $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+  if ($accounts && strpos($path, '/__api/') !== 0 && ($ext === '' || $ext === 'html')) {
+    $who = ax_open($cfg, 'attente', $_COOKIE[AX_WAIT] ?? null);
+    if ($who !== null) ax_waiting_page($cfg, ax_state(), $who, $https);
+    ax_login_page($cfg);
+  }
+  if ($accounts) $ext = 'json';
   if ($ext === '' || $ext === 'html') ap_login_page($cfg, null, 200);
   http_response_code(401);
   header('Content-Type: application/json; charset=utf-8');
@@ -475,7 +525,19 @@ if (strpos($path, '/__api/') === 0) {
   header('Cache-Control: no-store');
   $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
   if ($path === '/__api/state' && $method === 'GET') {
-    echo json_encode(ap_state_read(), JSON_UNESCAPED_UNICODE);
+    $state = ap_state_read();
+    if ($accounts) $state = ax_public_state($cfg, $state, $me);
+    unset($state['access']);
+    echo json_encode($state, JSON_UNESCAPED_UNICODE);
+    exit;
+  }
+  if ($accounts && $path === '/__api/access' && $method === 'GET') {
+    echo json_encode(ax_overview($cfg, ap_state_read(), $me), JSON_UNESCAPED_UNICODE);
+    exit;
+  }
+  // Synchro et sons citent les titres de toute la bibliothèque : réservés à ceux qui la voient en entier.
+  if ($accounts && !$me['full'] && ($path === '/__api/cloud' || $path === '/__api/son')) {
+    echo $path === '/__api/cloud' ? '{"enabled":false}' : '{"pending":0,"toStore":0,"next":null}';
     exit;
   }
   // Synchro directe par l'hébergeur, PC éteint (server/src/php/cloud.php, option SYNC_HEBERGEUR).
@@ -523,6 +585,10 @@ if (strpos($path, '/__api/') === 0) {
     exit;
   }
   if ($path === '/__api/avatars' && $method === 'GET') {
+    if ($accounts) {
+      echo json_encode(['avatars' => ax_avatars(ap_state_read(), $me)]);
+      exit;
+    }
     $files = (array)glob(__DIR__ . '/avatars/*.jpg');
     usort($files, function ($a, $b) { return (int)@filemtime((string)$b) <=> (int)@filemtime((string)$a); });
     $avatars = [];
@@ -544,7 +610,16 @@ if (strpos($path, '/__api/') === 0) {
     exit;
   }
 
+  if ($accounts && $path === '/__api/access') {
+    echo json_encode(ax_action($cfg, $me, $body), JSON_UNESCAPED_UNICODE);
+    exit;
+  }
+
   if ($path === '/__api/profiles') {
+    if ($accounts) {
+      ax_save_profiles($me, $body['profiles'] ?? null);
+      exit;
+    }
     $profiles = ap_clean_profiles($body['profiles'] ?? null);
     if ($profiles === null) {
       http_response_code(400);
@@ -568,6 +643,10 @@ if (strpos($path, '/__api/') === 0) {
     if (preg_match('/^custom:([a-f0-9]{16})$/', $avatar, $match) !== 1) {
       http_response_code(400);
       echo '{"error":"Image inconnue"}';
+      exit;
+    }
+    if ($accounts) {
+      ax_avatar_delete($me, $avatar);
       exit;
     }
     @unlink(__DIR__ . '/avatars/' . $match[1] . '.jpg');
@@ -611,12 +690,13 @@ if (strpos($path, '/__api/') === 0) {
       echo '{"error":"Enregistrement de l’image impossible"}';
       exit;
     }
+    if ($accounts) ax_avatar_added($me, 'custom:' . $hash);
     echo json_encode(['avatar' => 'custom:' . $hash]);
     exit;
   }
 
   $profileId = (string)($body['profile'] ?? '');
-  if (!in_array($profileId, array_column(ap_state_read()['profiles'], 'id'), true)) {
+  if (!in_array($profileId, $accounts ? $me['profiles'] : array_column(ap_state_read()['profiles'], 'id'), true)) {
     http_response_code(404);
     echo '{"error":"Profil inconnu"}';
     exit;
@@ -682,6 +762,19 @@ foreach (explode('/', $rel) as $segment) {
 if (preg_match('/\.php$/i', $rel)) {
   http_response_code(404);
   exit;
+}
+
+if ($accounts && !$isPublic && !$me['full']) {
+  // Comparaison sur le vrai fichier : « /./catalog.json » ou une casse différente ne contournent pas le filtre.
+  $real = strtolower(basename($rel));
+  if ($real === 'catalog.json') {
+    ax_catalog(ax_state(), $me);
+    exit;
+  }
+  if (pathinfo($real, PATHINFO_EXTENSION) === 'json' || (pathinfo($real, PATHINFO_EXTENSION) === 'm4a' && !ax_sound_allowed(ax_state(), $me, basename($real, '.m4a')))) {
+    http_response_code(404);
+    exit;
+  }
 }
 
 $target = realpath($root . $rel);

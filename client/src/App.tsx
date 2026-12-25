@@ -4,11 +4,12 @@ import type { Profile } from './types';
 import { api, UNAUTHORIZED_EVENT } from './lib/api';
 import { autoSync } from './lib/librarySync';
 import { autoSound } from './lib/soundSync';
-import { activateProfile, flushProgress, loadProfiles, readSelectedProfile, saveProfiles, writeSelectedProfile } from './lib/profiles';
+import { activateProfile, currentAccount, flushProgress, forgetProfiles, loadProfiles, readSelectedProfile, saveProfiles, writeSelectedProfile } from './lib/profiles';
 import { Login } from './pages/Login';
 import { Browse } from './pages/Browse';
 import { Profiles } from './pages/Profiles';
 import { Splash } from './components/Skeletons';
+import { NetworkPrompt } from './components/NetworkPrompt';
 
 type AuthState = 'checking' | 'in' | 'out';
 
@@ -27,6 +28,11 @@ export default function App() {
         if (cancelled) return;
         const selected = readSelectedProfile();
         if (selected && list.some((profile) => profile.id === selected)) activateProfile(selected);
+        else if (currentAccount() && list.length === 1) {
+          // Compte à un seul profil : on entre directement dans son espace.
+          writeSelectedProfile(list[0].id);
+          setProfileId(list[0].id);
+        }
         setProfiles(list);
         setAuth('in');
       })
@@ -46,7 +52,7 @@ export default function App() {
 
   // Nouveautés de la Freebox puis sons manquants, en fond, sans rien bloquer.
   useEffect(() => {
-    if (__VITRINE__ && auth === 'in') void autoSync().then(autoSound);
+    if (__VITRINE__ && auth === 'in' && currentAccount()?.sync !== false) void autoSync().then(autoSound);
   }, [auth]);
 
   const current = profiles?.find((profile) => profile.id === profileId) ?? null;
@@ -76,6 +82,7 @@ export default function App() {
     flushProgress(true);
     writeSelectedProfile(null);
     if (__VITRINE__) {
+      if (currentAccount()) forgetProfiles();
       window.location.assign('/__logout');
       return;
     }
@@ -88,13 +95,18 @@ export default function App() {
   if (auth === 'out') return <Login onSuccess={() => window.location.reload()} />;
   if (!profiles) return <Splash />;
 
+  const account = currentAccount();
+
   return (
+    <>
+    {account?.askNetwork && <NetworkPrompt />}
     <AnimatePresence mode="wait">
       {current ? (
         <motion.div key={`browse-${current.id}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.45 }}>
           <Browse
             profile={current}
             profiles={profiles}
+            account={account}
             onSwitchProfile={(id) => selectProfile(id)}
             onManageProfiles={() => selectProfile(null, true)}
             onLogout={() => void logout()}
@@ -105,6 +117,7 @@ export default function App() {
           <Profiles
             profiles={profiles}
             startManaging={managing}
+            canAdd={account?.canAdd ?? true}
             onSelect={(id) => selectProfile(id)}
             onChange={changeProfiles}
             onAvatarRemoved={(removed) =>
@@ -114,5 +127,6 @@ export default function App() {
         </motion.div>
       )}
     </AnimatePresence>
+    </>
   );
 }

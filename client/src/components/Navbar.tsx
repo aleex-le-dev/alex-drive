@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, LoaderCircle, LogOut, Pencil, RefreshCw, Search, Sparkles } from 'lucide-react';
+import { ChevronDown, LoaderCircle, LogOut, Pencil, RefreshCw, Search, Sparkles, Users } from 'lucide-react';
 import type { Profile, ScanStatus, Tab } from '../types';
+import type { Account } from '../lib/access';
 import { ProfileAvatar } from './ProfileAvatar';
 import { useClickOutside } from '../hooks/useClickOutside';
 import { FilterBar, type CategorySection } from './FilterBar';
@@ -14,6 +15,9 @@ interface Props {
   onSwitchProfile: (profileId: string) => void;
   onManageProfiles: () => void;
   onOpenSettings: () => void;
+  /** Compte Google connecté ; null avec l'accès par code PIN. */
+  account: Account | null;
+  onOpenAccess: () => void;
   /** Nombre de titres dans Ma liste, affiché « Ma liste (3) ». */
   myListCount: number;
   categorySections: CategorySection[];
@@ -35,7 +39,7 @@ const TABS: Array<{ id: Tab; label: string }> = [
   { id: 'mylist', label: 'Ma liste' }
 ];
 
-export function Navbar({ profile, profiles, onSwitchProfile, onManageProfiles, onOpenSettings, myListCount, categorySections, category, onCategory, tab, onTab, onOpenSearch, searchHidden, scan, onScan, onLogout }: Props) {
+export function Navbar({ profile, profiles, onSwitchProfile, onManageProfiles, onOpenSettings, account, onOpenAccess, myListCount, categorySections, category, onCategory, tab, onTab, onOpenSearch, searchHidden, scan, onScan, onLogout }: Props) {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -154,16 +158,35 @@ export function Navbar({ profile, profiles, onSwitchProfile, onManageProfiles, o
                   >
                     <Pencil className="h-4 w-4" /> Gérer les profils
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenSettings();
-                    }}
-                    className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
-                  >
-                    <RefreshCw className="h-4 w-4" /> Synchronisation
-                  </button>
+                  {account && (account.admin || account.owner) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenAccess();
+                      }}
+                      className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
+                    >
+                      <Users className="h-4 w-4" /> Accès
+                      {account.requests > 0 && (
+                        <span className="ml-auto rounded-full bg-ap-red px-2 text-xs font-semibold text-white" aria-label={`${account.requests} demande(s) en attente`}>
+                          {account.requests}
+                        </span>
+                      )}
+                    </button>
+                  )}
+                  {account?.sync !== false && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenSettings();
+                      }}
+                      className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
+                    >
+                      <RefreshCw className="h-4 w-4" /> Synchronisation
+                    </button>
+                  )}
                   <div className="my-1 h-px bg-white/10" />
                   {__VITRINE__ ? null : (
                   <>

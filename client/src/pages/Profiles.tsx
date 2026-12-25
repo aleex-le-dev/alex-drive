@@ -11,6 +11,8 @@ import { AVATARS, deleteAvatar, listAvatars, MAX_PROFILES, newProfileId, uploadA
 interface Props {
   profiles: Profile[];
   startManaging?: boolean;
+  /** Faux si l'espace du compte Google est déjà plein. */
+  canAdd: boolean;
   onSelect: (profileId: string) => void;
   onChange: (profiles: Profile[], removed: string[]) => Promise<void>;
   onAvatarRemoved: (avatar: string) => void;
@@ -21,7 +23,7 @@ type Editing = { mode: 'new' } | { mode: 'edit'; profile: Profile } | null;
 const OUTLINE_BUTTON =
   'border border-neutral-500 px-6 py-2 text-sm uppercase tracking-[0.2em] text-neutral-400 transition hover:border-white hover:text-white md:text-base';
 
-export function Profiles({ profiles, startManaging = false, onSelect, onChange, onAvatarRemoved }: Props) {
+export function Profiles({ profiles, startManaging = false, canAdd, onSelect, onChange, onAvatarRemoved }: Props) {
   const [managing, setManaging] = useState(startManaging);
   const [editing, setEditing] = useState<Editing>(null);
 
@@ -89,7 +91,7 @@ export function Profiles({ profiles, startManaging = false, onSelect, onChange, 
                   </span>
                 </button>
               ))}
-              {profiles.length < MAX_PROFILES && (
+              {canAdd && profiles.length < MAX_PROFILES && (
                 <button
                   type="button"
                   onClick={() => setEditing({ mode: 'new' })}

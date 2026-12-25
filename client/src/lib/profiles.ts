@@ -1,4 +1,5 @@
 import type { AvatarId, Profile } from '../types';
+import type { Account } from './access';
 import { clearProfileData, hydrateProfile, readProfileData, setActiveProfile, setSyncHandlers, type ProgressEntry } from './storage';
 
 /**
@@ -18,11 +19,26 @@ const LEGACY_PROFILES_KEY = 'alexprime:profiles';
 const LEGACY_SELECTED_KEY = 'alexprime:profile';
 
 interface RemoteState {
+  /** Présent seulement avec la connexion Google ; l'état ne contient alors que les profils de ce compte. */
+  account?: Account;
   profiles?: Profile[];
   data?: Record<string, { favorites?: string[]; progress?: Record<string, ProgressEntry> }> | unknown[];
 }
 
 let remoteState: RemoteState | null = null;
+
+export const currentAccount = (): Account | null => remoteState?.account ?? null;
+
+/** Déconnexion d'un appareil partagé : le suivant ne doit pas retrouver les noms des profils. */
+export function forgetProfiles(): void {
+  try {
+    localStorage.removeItem(PROFILES_KEY);
+    localStorage.removeItem(LEGACY_PROFILES_KEY);
+  } catch {
+    return;
+  }
+}
+
 const pendingProgress = new Map<string, Map<string, ProgressEntry>>();
 let flushTimer = 0;
 

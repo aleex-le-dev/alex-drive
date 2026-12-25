@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { AnimatePresence } from 'framer-motion';
 import { FolderSearch, RefreshCw } from 'lucide-react';
 import type { MediaItem, Profile, RowFilter, ScanStatus, Tab } from '../types';
+import type { Account } from '../lib/access';
 import { api } from '../lib/api';
 import { buildRows, facetsOf, filterItems, groupSagas, itemProgress, kidsAllowed, pickFeatured, progressRatio, rankByRating, resumeFileId, sortSearchResults, TOP_CATEGORY } from '../lib/catalog';
 import { getProgressMap, removeFromContinue, toggleFavorite } from '../lib/storage';
@@ -14,6 +15,7 @@ import { Row } from '../components/Row';
 import { Grid } from '../components/Grid';
 import { SearchBar } from '../components/SearchBar';
 import { SettingsPanel } from '../components/SettingsPanel';
+import { AccessPanel } from '../components/AccessPanel';
 import { QuickSheet } from '../components/QuickSheet';
 import { DetailModal } from '../components/DetailModal';
 import { Player } from '../components/Player';
@@ -46,12 +48,13 @@ function readUrlState(): { tab: Tab; query: string; genre: string | null; select
 interface BrowseProps {
   profile: Profile;
   profiles: Profile[];
+  account: Account | null;
   onSwitchProfile: (profileId: string) => void;
   onManageProfiles: () => void;
   onLogout: () => void;
 }
 
-export function Browse({ profile, profiles, onSwitchProfile, onManageProfiles, onLogout }: BrowseProps) {
+export function Browse({ profile, profiles, account, onSwitchProfile, onManageProfiles, onLogout }: BrowseProps) {
   const [initial] = useState(readUrlState);
   const { data, loading, error, reload } = useCatalog();
   const favorites = useFavorites();
@@ -66,6 +69,8 @@ export function Browse({ profile, profiles, onSwitchProfile, onManageProfiles, o
   const [playing, setPlaying] = useState<{ itemId: string; fileId: string } | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [accessOpen, setAccessOpen] = useState(false);
+  const closeAccess = useCallback(() => setAccessOpen(false), []);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   useEffect(() => {
@@ -215,6 +220,17 @@ export function Browse({ profile, profiles, onSwitchProfile, onManageProfiles, o
         </div>
       );
     }
+    if (items.length === 0 && account && !account.sync) {
+      return (
+        <div className="grid min-h-screen place-items-center px-6 text-center">
+          <div className="max-w-lg">
+            <Logo size="lg" />
+            <h1 className="mt-10 text-2xl font-semibold text-white">Votre espace est prêt</h1>
+            <p className="mt-3 text-neutral-400">Aucun titre n’y a encore été ajouté. Ils apparaîtront ici dès que l’administrateur les aura choisis.</p>
+          </div>
+        </div>
+      );
+    }
     if (items.length === 0) {
       return (
         <div className="grid min-h-screen place-items-center px-6 text-center">
@@ -336,6 +352,8 @@ export function Browse({ profile, profiles, onSwitchProfile, onManageProfiles, o
         profiles={profiles}
         onSwitchProfile={onSwitchProfile}
         onManageProfiles={onManageProfiles}
+        account={account}
+        onOpenAccess={() => setAccessOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
         myListCount={myListCount}
         onLogout={onLogout}
@@ -397,6 +415,8 @@ export function Browse({ profile, profiles, onSwitchProfile, onManageProfiles, o
           />
         )}
       </AnimatePresence>
+
+      <AnimatePresence>{accessOpen && <AccessPanel key="access" items={data?.items ?? []} onClose={closeAccess} />}</AnimatePresence>
 
       <AnimatePresence>{settingsOpen && <SettingsPanel key="settings" onClose={closeSettings} />}</AnimatePresence>
 

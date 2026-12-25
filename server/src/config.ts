@@ -70,6 +70,11 @@ export const config = {
   freeboxLinkDays: int('FREEBOX_LINK_DAYS', 365),
   freeboxDomain: str('FREEBOX_DOMAIN').toLowerCase(),
   vitrinePin: str('VITRINE_PIN'),
+  /** Comptes Google : sans identifiant, la vitrine garde l'accès par VITRINE_PIN. */
+  googleClientId: str('GOOGLE_CLIENT_ID'),
+  googleClientSecret: str('GOOGLE_CLIENT_SECRET'),
+  adminEmail: str('ADMIN_EMAIL').toLowerCase(),
+  adminPin: str('ADMIN_PIN'),
   homeIps: list('HOME_IPS', ['auto']),
   vitrineSessionDays: int('VITRINE_SESSION_DAYS', 365),
   siteUrl: str('SITE_URL'),
@@ -96,7 +101,13 @@ export function validateConfig(scope: 'server' | 'scan' | 'deploy' | 'deploy-sca
     if (config.jwtSecret.length < 32) errors.push('JWT_SECRET doit contenir au moins 32 caractères.');
   }
   if (scope.startsWith('deploy')) {
-    if (!/^\d{4,6}$/.test(config.vitrinePin)) errors.push('VITRINE_PIN doit contenir 4 à 6 chiffres.');
+    if (config.googleClientId || config.googleClientSecret) {
+      if (!config.googleClientId || !config.googleClientSecret) errors.push('GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET vont ensemble.');
+      if (!config.adminEmail.includes('@')) errors.push('ADMIN_EMAIL (votre compte Google) est obligatoire avec la connexion Google.');
+      if (!/^https:\/\/[^/]+\/?$/.test(config.siteUrl)) errors.push('SITE_URL doit être de la forme https://mon-site.fr avec la connexion Google.');
+      if (config.adminPin && !/^\d{6}$/.test(config.adminPin)) errors.push('ADMIN_PIN doit contenir 6 chiffres (ou rester vide).');
+      if (config.adminPin && config.adminPin === config.vitrinePin) errors.push('ADMIN_PIN doit être différent de VITRINE_PIN, déjà connu des invités.');
+    } else if (!/^\d{4,6}$/.test(config.vitrinePin)) errors.push('VITRINE_PIN doit contenir 4 à 6 chiffres.');
     if (!config.ftpHost || !config.ftpUser || !config.ftpPassword) errors.push('FTP_HOST, FTP_USER et FTP_PASSWORD sont obligatoires.');
     if (!['true', 'false', 'implicit'].includes(config.ftpSecure)) errors.push('FTP_SECURE doit valoir true, false ou implicit.');
   }
