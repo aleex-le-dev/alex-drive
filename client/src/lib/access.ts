@@ -23,10 +23,6 @@ export interface Space {
   /** Profils sans compte : gardés avec leur liste et leurs reprises, à rattacher. */
   freeProfiles: Array<{ id: string; name: string }>;
   requests: Array<{ id: string; name: string; email: string }>;
-  network: boolean;
-  networkHere: boolean;
-  full?: boolean;
-  items?: string[];
 }
 
 export interface AccessOverview {
@@ -38,11 +34,8 @@ export interface AccessOverview {
 }
 
 export type AccessAction =
-  | { action: 'invite' | 'invite-member' | 'network' | 'forget-network' }
-  /** Avec une adresse : profil réservé à ce compte Google, sans lien à envoyer. */
-  | { action: 'claim'; id: string; email?: string }
-  | { action: 'keep' | 'revoke' | 'accept' | 'refuse' | 'remove' | 'delete-profile'; id: string }
-  | { action: 'catalog'; id: string; full: boolean; items: string[] };
+  | { action: 'invite-member' | 'network' }
+  | { action: 'claim' | 'keep' | 'revoke' | 'accept' | 'refuse' | 'remove' | 'delete-profile'; id: string };
 
 async function call(init: RequestInit = {}): Promise<AccessOverview> {
   const response = await fetch('/__api/access', { cache: 'no-store', credentials: 'include', ...init });

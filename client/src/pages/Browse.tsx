@@ -416,7 +416,7 @@ export function Browse({ profile, profiles, account, onSwitchProfile, onManagePr
         )}
       </AnimatePresence>
 
-      <AnimatePresence>{accessOpen && <AccessPanel key="access" items={data?.items ?? []} onClose={closeAccess} />}</AnimatePresence>
+      <AnimatePresence>{accessOpen && <AccessPanel key="access" onClose={closeAccess} />}</AnimatePresence>
 
       <AnimatePresence>{settingsOpen && <SettingsPanel key="settings" onClose={closeSettings} />}</AnimatePresence>
 
