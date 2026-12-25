@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ChevronDown } from 'lucide-react';
 import type { Facet, Tab } from '../types';
@@ -24,6 +24,20 @@ export function FilterBar({ sections, value, activeTab, onChange }: Props) {
   const close = useCallback(() => setOpen(false), []);
   useClickOutside(ref, open, close);
 
+  /** À la souris : ouverture au survol, fermeture un peu après la sortie (le temps de rejoindre le menu). Au doigt : toucher. */
+  const closeTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(closeTimer.current), []);
+  const onEnter = (event: PointerEvent): void => {
+    if (event.pointerType !== 'mouse') return;
+    window.clearTimeout(closeTimer.current);
+    setOpen(true);
+  };
+  const onLeave = (event: PointerEvent): void => {
+    if (event.pointerType !== 'mouse') return;
+    window.clearTimeout(closeTimer.current);
+    closeTimer.current = window.setTimeout(close, 300);
+  };
+
   // Le bouton reste affiché pendant le chargement du catalogue ; le menu s'ouvre une fois les catégories connues.
   const visible = sections.filter((section) => section.categories.length > 0);
 
@@ -34,10 +48,15 @@ export function FilterBar({ sections, value, activeTab, onChange }: Props) {
   };
 
   return (
-    <div ref={ref} className="relative">
+    <div ref={ref} onPointerEnter={onEnter} onPointerLeave={onLeave} className="relative">
       <button
         type="button"
-        onClick={() => setOpen((state) => !state)}
+        aria-expanded={open}
+        onClick={(event) => {
+          // Déjà ouvert par le survol : le clic à la souris ne doit pas le refermer.
+          const mouse = event.detail > 0 && window.matchMedia('(hover: hover)').matches;
+          setOpen((state) => mouse || !state);
+        }}
         data-active={open}
         className={`ap-link inline-flex items-center gap-1 text-sm hover:text-white ${value ? 'font-semibold text-white' : 'text-neutral-300/90'}`}
       >
