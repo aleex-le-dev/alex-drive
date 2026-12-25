@@ -44,12 +44,6 @@ export type AccessAction =
   | { action: 'keep' | 'revoke' | 'accept' | 'refuse' | 'remove' | 'delete-profile'; id: string }
   | { action: 'catalog'; id: string; full: boolean; items: string[] };
 
-/** Ferme la session de ce compte sur tous ses appareils, celui-ci compris. */
-export async function logoutEverywhere(): Promise<void> {
-  const response = await fetch('/__api/deconnexion', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: '{}' });
-  if (!response.ok) throw new Error('Déconnexion impossible, réessayez.');
-}
-
 async function call(init: RequestInit = {}): Promise<AccessOverview> {
   const response = await fetch('/__api/access', { cache: 'no-store', credentials: 'include', ...init });
   const body = (await response.json().catch(() => ({}))) as AccessOverview & { error?: string };

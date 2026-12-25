@@ -150,16 +150,6 @@ function ax_redirect(string $url): void
   exit;
 }
 
-/** Ferme toutes les sessions du compte, celle-ci comprise. */
-function ax_logout_all(array $me): void
-{
-  ax_update(function (array $state) use ($me): array {
-    if (isset($state['access']['accounts'][$me['id']])) $state['access']['accounts'][$me['id']]['epoch'] = bin2hex(random_bytes(8));
-    return $state;
-  });
-  echo '{"ok":true}';
-}
-
 /** Qui est connecté, et ce qu'il a le droit de voir. */
 function ax_context(array $cfg, array $state): ?array
 {

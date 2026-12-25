@@ -441,15 +441,12 @@ try {
     Array.from({ length: 30 }, (_, i) => new U('3.3.3.9', PIN_PORTS[i % PIN_PORTS.length]).form('/__login', { pin: '222222' }))
   );
   ok(burst.filter((r) => r.s === 401).length === 5, '5 essais simultanés au plus');
-  // Déconnecter tous mes appareils
+  // Se déconnecter ne ferme que l'appareil utilisé
   const A2 = new U('5.5.5.9');
   await A2.google('alex');
-  const L2 = (await L.state()).s;
   ok((await A2.state()).s === 200, 'second appareil');
-  ok((await A2.post('/__api/deconnexion', {})).s === 200 && (await A.state()).s === 401 && (await A2.state()).s === 401, 'tous les appareils fermés');
-  ok((await L.state()).s === L2, 'les autres comptes restent connectés');
-  await A.google('alex');
-  ok((await A.state()).j.account.admin, 'admin revient');
+  await A2.r('/__logout');
+  ok((await A2.state()).s === 401 && (await A.state()).s === 200, 'les autres appareils restent connectés');
   // En-têtes
   const csp = async (u, p) =>
     (await fetch('http://127.0.0.1:8091' + p, { headers: { 'x-test-ip': u.ip, cookie: 'ap_compte=' + (u.c.ap_compte ?? '') } })).headers.get(

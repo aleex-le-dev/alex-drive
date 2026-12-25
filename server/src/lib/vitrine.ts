@@ -630,10 +630,6 @@ if (strpos($path, '/__api/') === 0) {
     exit;
   }
 
-  if ($accounts && $path === '/__api/deconnexion') {
-    ax_logout_all($me);
-    exit;
-  }
   if ($accounts && $path === '/__api/access') {
     echo json_encode(ax_action($cfg, $me, $body), JSON_UNESCAPED_UNICODE);
     exit;

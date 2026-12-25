@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ChevronDown, LoaderCircle, LogOut, MonitorSmartphone, Pencil, RefreshCw, Search, Sparkles, Users } from 'lucide-react';
+import { ChevronDown, LoaderCircle, LogOut, Pencil, RefreshCw, Search, Sparkles, Users } from 'lucide-react';
 import type { Profile, ScanStatus, Tab } from '../types';
-import { logoutEverywhere, type Account } from '../lib/access';
+import type { Account } from '../lib/access';
 import { ProfileAvatar } from './ProfileAvatar';
 import { useClickOutside } from '../hooks/useClickOutside';
 import { FilterBar, type CategorySection } from './FilterBar';
@@ -234,19 +234,6 @@ export function Navbar({ profile, profiles, onSwitchProfile, onManageProfiles, o
                   >
                     <LogOut className="h-4 w-4" /> Se déconnecter
                   </button>
-                  {account?.email && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!window.confirm('Déconnecter tous vos appareils, celui-ci compris ?')) return;
-                        setMenuOpen(false);
-                        logoutEverywhere().then(onLogout, (failure: Error) => window.alert(failure.message));
-                      }}
-                      className="flex w-full items-center gap-3 rounded px-3 py-2 text-left hover:bg-white/10"
-                    >
-                      <MonitorSmartphone className="h-4 w-4 shrink-0" /> Déconnecter tous mes appareils
-                    </button>
-                  )}
                 </motion.div>
               )}
             </AnimatePresence>
