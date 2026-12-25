@@ -98,6 +98,8 @@ Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, le site se met à 
 
 Aucun identifiant dans le dépôt : tout est dans `.env` et `data/` (ignorés par Git). Site non indexé, HTTPS forcé, PIN limité en tentatives.
 
+Tests du portail d'accès : `npm test` (PHP 8 avec curl, mbstring, openssl et gd ; `PHP_BIN` et `PHP_INI` s'il n'est pas dans le PATH).
+
 ---
 
 <div align="center"><sub>Projet personnel · Non affilié à Netflix · Données et images : TMDB</sub></div>

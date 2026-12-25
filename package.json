@@ -13,6 +13,7 @@
     "deploy": "npm run build:vitrine --prefix client && npm run deploy --prefix server",
     "deploy:site": "npm run build:vitrine --prefix client && npm run deploy --prefix server -- --no-links",
     "deploy:scan":"npm run build:vitrine --prefix client && npm run deploy --prefix server -- --scan",
+    "test": "npm test --prefix server",
     "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client"
   },
   "devDependencies": {

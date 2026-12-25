@@ -150,9 +150,21 @@ function ax_redirect(string $url): void
   exit;
 }
 
-function ax_pin_epoch(array $cfg): string
+function ax_pin_epoch(array $cfg, array $state): string
 {
-  return 'pin' . substr((string)$cfg['hash'], 0, 24);
+  return 'pin' . substr((string)$cfg['hash'], 0, 24) . ($state['access']['pinEpoch'] ?? '');
+}
+
+/** Ferme toutes les sessions du compte, celle-ci comprise ; pour l'admin, aussi celles ouvertes avec le code de secours. */
+function ax_logout_all(array $me): void
+{
+  if ($me['id'] === 'pin') ax_fail('Connectez-vous avec Google pour déconnecter vos appareils.', 403);
+  ax_update(function (array $state) use ($me): array {
+    if (isset($state['access']['accounts'][$me['id']])) $state['access']['accounts'][$me['id']]['epoch'] = bin2hex(random_bytes(8));
+    if ($me['admin']) $state['access']['pinEpoch'] = bin2hex(random_bytes(8));
+    return $state;
+  });
+  echo '{"ok":true}';
 }
 
 /** Qui est connecté, et ce qu'il a le droit de voir. Le code de secours donne le seul profil d'Alex, sans droits de gestion. */
@@ -162,7 +174,7 @@ function ax_context(array $cfg, array $state): ?array
   if ($session === null) return null;
   $access = $state['access'];
   if ($session['id'] === 'pin') {
-    if ($cfg['hash'] === '' || $session['epoch'] !== ax_pin_epoch($cfg)) return null;
+    if ($cfg['hash'] === '' || $session['epoch'] !== ax_pin_epoch($cfg, $state)) return null;
     return ['id' => 'pin', 'admin' => false, 'owner' => false, 'space' => 'main', 'profiles' => [$access['adminProfile']], 'full' => true, 'name' => 'Alex', 'email' => ''];
   }
   $account = $access['accounts'][$session['id']] ?? null;
@@ -199,6 +211,7 @@ function ax_page(string $title, string $html, int $status = 200): void
   http_response_code($status);
   header('Content-Type: text/html; charset=utf-8');
   header('Cache-Control: no-store');
+  header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'");
   $title = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
   echo <<<HTML
 <!doctype html>

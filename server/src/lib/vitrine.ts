@@ -205,48 +205,74 @@ function ap_state_file(): string
 
 function ap_state_read(): array
 {
-  // Verrou partagé : jamais de lecture pendant une écriture.
-  $handle = is_file(ap_state_file()) ? @fopen(ap_state_file(), 'r') : false;
-  $raw = false;
-  if ($handle !== false) {
-    flock($handle, LOCK_SH);
-    $raw = stream_get_contents($handle);
-    flock($handle, LOCK_UN);
-    fclose($handle);
-  }
+  // Le fichier est remplacé d'un bloc (rename) : une lecture ne tombe jamais au milieu d'une écriture.
+  $raw = is_file(ap_state_file()) ? @file_get_contents(ap_state_file()) : false;
   $state = $raw ? json_decode((string)$raw, true) : null;
   if (!is_array($state) || empty($state['profiles']) || !is_array($state['profiles'])) $state = ap_default_state();
   if (!isset($state['data']) || !is_array($state['data'])) $state['data'] = [];
   return $state;
 }
 
+function ap_state_fail(string $message): void
+{
+  http_response_code(500);
+  exit(json_encode(['error' => $message], JSON_UNESCAPED_UNICODE));
+}
+
+/** Copie de la veille, une par jour, 14 jours : .ap-sauve-AAAA-MM-JJ.json (à remettre en .ap-state.json en cas de souci). */
+function ap_state_backup(string $raw): void
+{
+  $file = __DIR__ . '/.ap-sauve-' . date('Y-m-d') . '.json';
+  if (is_file($file) || @file_put_contents($file . '.tmp', $raw) !== strlen($raw)) return;
+  @rename($file . '.tmp', $file);
+  $all = (array)glob(__DIR__ . '/.ap-sauve-*.json');
+  sort($all);
+  foreach (array_slice($all, 0, -14) as $old) @unlink((string)$old);
+}
+
 function ap_state_update(callable $mutate): array
 {
-  $handle = fopen(ap_state_file(), 'c+');
-  if ($handle === false) {
-    http_response_code(500);
-    echo '{"error":"Stockage indisponible"}';
-    exit;
-  }
-  flock($handle, LOCK_EX);
-  $raw = stream_get_contents($handle);
-  $state = $raw ? json_decode((string)$raw, true) : null;
-  if ($raw && !is_array($state)) {
-    // Fichier abîmé : ne surtout pas l'écraser par un état vide.
-    http_response_code(500);
-    echo '{"error":"Profils illisibles"}';
-    exit;
-  }
-  if (!is_array($state) || empty($state['profiles'])) $state = ap_default_state();
+  $lock = fopen(__DIR__ . '/.ap-state.lock', 'c');
+  if ($lock === false || !flock($lock, LOCK_EX)) ap_state_fail('Stockage indisponible');
+  $raw = is_file(ap_state_file()) ? file_get_contents(ap_state_file()) : null;
+  $state = $raw === null ? ap_default_state() : json_decode((string)$raw, true);
+  // Fichier vide ou abîmé : ne surtout pas repartir d'un état neuf, qui effacerait tout le monde.
+  if (!is_array($state) || empty($state['profiles'])) ap_state_fail('Profils illisibles');
   if (!isset($state['data']) || !is_array($state['data'])) $state['data'] = [];
   $state = $mutate($state);
+  $json = json_encode($state, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
+  if ($json === false) ap_state_fail('Données invalides, rien n’a été modifié');
+  if ($raw !== null) ap_state_backup($raw);
+  $next = ap_state_file() . '.tmp';
+  if (@file_put_contents($next, $json) !== strlen($json) || !@rename($next, ap_state_file())) ap_state_fail('Enregistrement impossible, rien n’a été modifié');
+  flock($lock, LOCK_UN);
+  fclose($lock);
+  return $state;
+}
+
+/** Nombre fini entre 0 et $max ; tout le reste vaut 0. */
+function ap_number($value, float $max): float
+{
+  return is_numeric($value) && is_finite((float)$value) ? min($max, max(0.0, (float)$value)) : 0.0;
+}
+
+/** Compteur d'essais du code, sous verrou : des essais simultanés sont comptés un par un. */
+function ap_attempts(callable $change)
+{
+  $handle = fopen(__DIR__ . '/.ap-attempts.json', 'c+');
+  if ($handle === false || !flock($handle, LOCK_EX)) ap_state_fail('Stockage indisponible');
+  $now = time();
+  $attempts = array_filter((array)json_decode((string)stream_get_contents($handle), true), function ($entry) use ($now) {
+    return is_array($entry) && ($entry['reset'] ?? 0) >= $now;
+  });
+  $result = $change($attempts, $now);
   ftruncate($handle, 0);
   rewind($handle);
-  fwrite($handle, (string)json_encode($state, JSON_UNESCAPED_UNICODE));
+  fwrite($handle, (string)json_encode($attempts));
   fflush($handle);
   flock($handle, LOCK_UN);
   fclose($handle);
-  return $state;
+  return $result;
 }
 
 function ap_clean_profiles($input): ?array
@@ -469,31 +495,31 @@ if ($path === '/__login') {
     header('Location: /', true, 302);
     exit;
   }
-  $attemptsFile = __DIR__ . '/.ap-attempts.json';
   $ip = 'ip:' . (string)($_SERVER['REMOTE_ADDR'] ?? 'inconnu');
-  $now = time();
-  $attempts = is_file($attemptsFile) ? (json_decode((string)@file_get_contents($attemptsFile), true) ?: []) : [];
-  foreach ($attempts as $key => $entry) {
-    if (!is_array($entry) || ($entry['reset'] ?? 0) < $now) unset($attempts[$key]);
-  }
-  $entry = $attempts[$ip] ?? ['count' => 0, 'reset' => $now + 900];
-  $global = $attempts['global'] ?? ['count' => 0, 'reset' => $now + 3600];
-  if ($entry['count'] >= 5) ap_refuse($cfg, 'Trop d’essais. Réessayez dans 15 minutes.', 429);
-  if ($global['count'] >= 40) ap_refuse($cfg, 'Profil temporairement verrouillé. Réessayez dans 1 heure.', 429);
+  // L'essai est compté avant d'être vérifié : en envoyer beaucoup à la fois n'en donne pas plus.
+  $blocked = ap_attempts(function (array &$attempts, int $now) use ($ip): ?string {
+    $entry = $attempts[$ip] ?? ['count' => 0, 'reset' => $now + 900];
+    $global = $attempts['global'] ?? ['count' => 0, 'reset' => $now + 3600];
+    if ($entry['count'] >= 5) return 'Trop d’essais. Réessayez dans 15 minutes.';
+    if ($global['count'] >= 40) return 'Profil temporairement verrouillé. Réessayez dans 1 heure.';
+    $entry['count']++;
+    $global['count']++;
+    $attempts[$ip] = $entry;
+    $attempts['global'] = $global;
+    return null;
+  });
+  if ($blocked !== null) ap_refuse($cfg, $blocked, 429);
 
-  $pin = preg_replace('/\D/', '', (string)($_POST['pin'] ?? ''));
+  $pin = is_string($_POST['pin'] ?? null) ? preg_replace('/\D/', '', $_POST['pin']) : '';
   $hash = hash_pbkdf2('sha256', (string)$pin, $cfg['salt'], (int)$cfg['iterations'], 64);
   if ($pin !== '' && $cfg['hash'] !== '' && hash_equals($cfg['hash'], $hash)) {
-    unset($attempts[$ip]);
-    @file_put_contents($attemptsFile, json_encode($attempts), LOCK_EX);
-    if ($accounts) ax_grant($cfg, 'pin', ax_pin_epoch($cfg), $https);
-    ap_grant($cfg, $cookie, $https, (string)($_POST['profil'] ?? ''));
+    ap_attempts(function (array &$attempts) use ($ip): void {
+      unset($attempts[$ip]);
+      if (isset($attempts['global'])) $attempts['global']['count'] = max(0, $attempts['global']['count'] - 1);
+    });
+    if ($accounts) ax_grant($cfg, 'pin', ax_pin_epoch($cfg, ax_state()), $https);
+    ap_grant($cfg, $cookie, $https, is_string($_POST['profil'] ?? null) ? $_POST['profil'] : '');
   }
-  $entry['count']++;
-  $global['count']++;
-  $attempts[$ip] = $entry;
-  $attempts['global'] = $global;
-  @file_put_contents($attemptsFile, json_encode($attempts), LOCK_EX);
   usleep(400000);
   ap_refuse($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
 }
@@ -610,6 +636,10 @@ if (strpos($path, '/__api/') === 0) {
     exit;
   }
 
+  if ($accounts && $path === '/__api/deconnexion') {
+    ax_logout_all($me);
+    exit;
+  }
   if ($accounts && $path === '/__api/access') {
     echo json_encode(ax_action($cfg, $me, $body), JSON_UNESCAPED_UNICODE);
     exit;
@@ -726,9 +756,9 @@ if (strpos($path, '/__api/') === 0) {
       $entries[$fileId] = [
         'itemId' => $itemId,
         'fileId' => $fileId,
-        'position' => max(0, (float)($entry['position'] ?? 0)),
-        'duration' => max(0, (float)($entry['duration'] ?? 0)),
-        'updatedAt' => (int)($entry['updatedAt'] ?? 0),
+        'position' => ap_number($entry['position'] ?? 0, 1e6),
+        'duration' => ap_number($entry['duration'] ?? 0, 1e6),
+        'updatedAt' => (int)ap_number($entry['updatedAt'] ?? 0, (time() + 86400) * 1000.0),
       ];
     }
     ap_state_update(function (array $state) use ($profileId, $entries): array {
@@ -832,6 +862,12 @@ if ($ext === 'm4a') {
   }
 }
 header('Content-Length: ' . (string)($end - $start + 1));
+if ($ext === 'html' && $accounts) {
+  // Seuls le site, les polices Google, les bandes-annonces YouTube et les vidéos en HTTPS (Freebox) sont autorisés.
+  header("Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+    . "font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' https: blob:; connect-src 'self' blob: data:; "
+    . "frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'self'");
+}
 if ($ext === 'html' || $ext === 'webmanifest' || basename($target) === 'catalog.json') {
   header('Cache-Control: private, no-cache');
 } elseif ($fallback) {

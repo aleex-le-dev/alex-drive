@@ -12,7 +12,8 @@
     "scan:full": "tsx src/scan-cli.ts --full",
     "deploy": "tsx src/deploy-cli.ts",
     "freebox:check": "tsx src/freebox-check.ts",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx tests/acces.test.mts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
