@@ -245,7 +245,6 @@ form{margin:0}
 @keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @keyframes lamp{0%,100%{opacity:1}8%{opacity:.86}11%{opacity:1}54%{opacity:.92}57%{opacity:1}}
 @media(max-width:760px){@keyframes open{from{transform:none}to{transform:scaleX(.09)}}}
-@media(prefers-reduced-motion:reduce){.beam{animation:none}}
 </style>
 </head>
 <body>
