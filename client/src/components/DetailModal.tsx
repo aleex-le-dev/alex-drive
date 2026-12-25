@@ -387,7 +387,7 @@ export function DetailModal({
                         type="button"
                         onClick={() => onSearchPerson(name)}
                         title={`Voir les titres avec ${name}`}
-                        className="text-neutral-200 underline-offset-2 transition hover:text-white hover:underline"
+                        className="ap-link text-neutral-200 hover:text-white"
                       >
                         {name}
                       </button>
@@ -395,7 +395,7 @@ export function DetailModal({
                   ))}
                 </span>
                 {item.cast.length > 5 && (
-                  <button type="button" onClick={() => setShowAllCast((value) => !value)} className="ml-1 italic text-neutral-400 hover:text-white">
+                  <button type="button" onClick={() => setShowAllCast((value) => !value)} className="ap-link ml-1 italic text-neutral-400 hover:text-white">
                     {showAllCast ? 'moins' : 'plus'}
                   </button>
                 )}
@@ -412,7 +412,7 @@ export function DetailModal({
                         type="button"
                         onClick={() => onSearchPerson(name)}
                         title={`Voir les titres avec ${name}`}
-                        className="text-neutral-200 underline-offset-2 transition hover:text-white hover:underline"
+                        className="ap-link text-neutral-200 hover:text-white"
                       >
                         {name}
                       </button>
@@ -426,7 +426,7 @@ export function DetailModal({
                 <span className="text-neutral-400">Catégorie : </span>
                 {item.categories.map((category, index) => (
                   <span key={category}>
-                    <button type="button" onClick={() => onFilterGenre(category)} className="text-neutral-200 hover:text-white hover:underline">
+                    <button type="button" onClick={() => onFilterGenre(category)} className="ap-link text-neutral-200 hover:text-white">
                       {category}
                     </button>
                     {index < item.categories.length - 1 ? ', ' : ''}

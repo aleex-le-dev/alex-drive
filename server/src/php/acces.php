@@ -221,7 +221,8 @@ p{margin:0 0 24px;line-height:1.55;color:#b3b3b3}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;width:100%;padding:14px 20px;border:0;border-radius:6px;background:#fff;color:#1f1f1f;font:600 16px Inter,system-ui,sans-serif;text-decoration:none;cursor:pointer}
 .btn:hover{background:#ddd}
 .btn:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #e50914;outline-offset:3px}
-.link{color:#b3b3b3}
+.link{padding-bottom:3px;color:#b3b3b3;text-decoration:none;background:linear-gradient(#e50914,#e50914) no-repeat right bottom/0 2px,linear-gradient(#555,#555) no-repeat left bottom/100% 1px;transition:background-size .3s,color .2s}
+.link:hover,.link:focus-visible{color:#fff;background-position:left bottom;background-size:100% 2px,100% 1px}
 details{margin-top:40px;color:#8c8c8c}
 summary{cursor:pointer}
 form.pin{display:flex;gap:10px;margin-top:16px}

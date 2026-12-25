@@ -38,7 +38,8 @@ export function FilterBar({ sections, value, activeTab, onChange }: Props) {
       <button
         type="button"
         onClick={() => setOpen((state) => !state)}
-        className={`inline-flex items-center gap-1 text-sm transition-colors hover:text-neutral-300 ${value ? 'font-semibold text-white' : 'text-neutral-300/90'}`}
+        data-active={open}
+        className={`ap-link inline-flex items-center gap-1 text-sm hover:text-white ${value ? 'font-semibold text-white' : 'text-neutral-300/90'}`}
       >
         Catégories
         <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />

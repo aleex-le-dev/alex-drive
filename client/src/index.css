@@ -50,6 +50,24 @@ button:disabled {
   display: none;
 }
 
+/* Liens texte : un trait rouge se dessine de gauche à droite au survol, et repart vers la droite. */
+.ap-link {
+  padding-bottom: 3px;
+  background: linear-gradient(#e50914, #e50914) no-repeat right bottom / 0 2px;
+  transition: background-size 0.3s cubic-bezier(0.22, 1, 0.36, 1), color 0.2s ease, opacity 0.3s ease, translate 0.3s ease;
+}
+.ap-link:focus-visible,
+.ap-link[data-active='true'] {
+  background-position: left bottom;
+  background-size: 100% 2px;
+}
+@media (hover: hover) {
+  .ap-link:hover {
+    background-position: left bottom;
+    background-size: 100% 2px;
+  }
+}
+
 /* Rangées Netflix */
 .ap-row .swiper {
   overflow: visible;

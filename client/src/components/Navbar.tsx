@@ -85,7 +85,8 @@ export function Navbar({ profile, profiles, onSwitchProfile, onManageProfiles, o
               <button
                 type="button"
                 onClick={() => onTab(item.id)}
-                className={`transition-colors hover:text-neutral-300 ${tab === item.id ? 'font-semibold text-white' : 'text-neutral-300/90'}`}
+                data-active={tab === item.id}
+                className={`ap-link hover:text-white ${tab === item.id ? 'font-semibold text-white' : 'text-neutral-300/90'}`}
               >
                 {item.id === 'mylist' && myListCount > 0 ? `${item.label} (${myListCount})` : item.label}
               </button>
