@@ -9,7 +9,7 @@ export interface VitrineSecrets {
   access: string;
   days: number;
   pinLength: number;
-  /** Signe les sessions Google : indépendant du code, le changer ne déconnecte personne d'autre. */
+  /** Signe les sessions Google. */
   sessionSecret: string;
 }
 
@@ -54,8 +54,8 @@ export async function resolveHomeIps(): Promise<string[]> {
 export function vitrineSecrets(): VitrineSecrets {
   const iterations = 150000;
   const salt = crypto.createHmac('sha256', config.jwtSecret).update('alexflix-vitrine-salt').digest('hex').slice(0, 32);
-  // Avec Google, l'ancien PIN (connu des invités) n'ouvre plus rien : seul ADMIN_PIN, facultatif, ouvre le profil d'Alex.
-  const pin = config.googleClientId ? config.adminPin : config.vitrinePin;
+  // Avec Google, aucun code n'ouvre le site : son empreinte n'est même pas envoyée.
+  const pin = config.googleClientId ? '' : config.vitrinePin;
   const hash = pin ? crypto.pbkdf2Sync(pin, salt, iterations, 32, 'sha256').toString('hex') : '';
   const secret = crypto.createHmac('sha256', config.jwtSecret).update(`alexflix-vitrine-cookie|${hash}`).digest('hex');
   const access = crypto.createHmac('sha256', secret).update('alexflix-access-link').digest('hex').slice(0, 40);
@@ -467,11 +467,6 @@ if ($accounts) {
   require __DIR__ . '/ap-acces.php';
   ax_public_routes($cfg, $path, $https);
 }
-function ap_refuse(array $cfg, string $message, int $status): void
-{
-  if (!empty($cfg['google_id'])) ax_login_page($cfg, $message, $status);
-  ap_login_page($cfg, $message, $status);
-}
 
 if ($path === '/__logout') {
   ap_set_cookie($cookie, '', time() - 3600, $https);
@@ -491,7 +486,7 @@ if (!$accounts && strpos($path, '/__acces/') === 0) {
 }
 
 if ($path === '/__login') {
-  if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+  if ($accounts || ($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     header('Location: /', true, 302);
     exit;
   }
@@ -508,7 +503,7 @@ if ($path === '/__login') {
     $attempts['global'] = $global;
     return null;
   });
-  if ($blocked !== null) ap_refuse($cfg, $blocked, 429);
+  if ($blocked !== null) ap_login_page($cfg, $blocked, 429);
 
   $pin = is_string($_POST['pin'] ?? null) ? preg_replace('/\D/', '', $_POST['pin']) : '';
   $hash = hash_pbkdf2('sha256', (string)$pin, $cfg['salt'], (int)$cfg['iterations'], 64);
@@ -517,11 +512,10 @@ if ($path === '/__login') {
       unset($attempts[$ip]);
       if (isset($attempts['global'])) $attempts['global']['count'] = max(0, $attempts['global']['count'] - 1);
     });
-    if ($accounts) ax_grant($cfg, 'pin', ax_pin_epoch($cfg, ax_state()), $https);
     ap_grant($cfg, $cookie, $https, is_string($_POST['profil'] ?? null) ? $_POST['profil'] : '');
   }
   usleep(400000);
-  ap_refuse($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
+  ap_login_page($cfg, 'Code PIN incorrect. Veuillez réessayer.', 401);
 }
 
 $public = ['/avatar.jpg', '/favicon.svg', '/robots.txt', '/og.png', '/apple-touch-icon.png', '/icon-512.png', '/manifest.webmanifest'];

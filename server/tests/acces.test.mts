@@ -17,12 +17,12 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alexflix-test-'));
 const G = root + '/google',
   LEGACY = root + '/pin';
 /** Le serveur PHP intégré ne traite qu'une requête à la fois : plusieurs ports pour de vrais essais simultanés. */
-const PORTS = [8091, 8093, 8094, 8095, 8096, 8097];
+const PORTS = [8091];
+const PIN_PORTS = [8092, 8093, 8094, 8095, 8096, 8097];
 Object.assign(config, {
   siteUrl: 'https://test.example',
   adminEmail: 'alex@test.example',
   vitrinePin: '1234',
-  adminPin: '654321',
   jwtSecret: '0123456789'.repeat(4),
   googleClientSecret: 'sec'
 });
@@ -142,7 +142,7 @@ const serve = (dir, port) =>
   spawn(PHP, [...(process.env.PHP_INI ? ['-c', process.env.PHP_INI] : []), '-S', '127.0.0.1:' + port, '-t', dir, dir + '/router.php'], {
     stdio: 'ignore'
   });
-const servers = [...PORTS.map((p) => serve(G, p)), serve(LEGACY, 8092)];
+const servers = [...PORTS.map((p) => serve(G, p)), ...PIN_PORTS.map((p) => serve(LEGACY, p))];
 servers.forEach((p) =>
   p.on('error', (e) => {
     console.error('PHP introuvable (PHP_BIN) :', e.message);
@@ -227,7 +227,8 @@ try {
     ok((await v.r(p)).s === 401, 'anonyme ' + p);
   const home = new U('9.9.9.9');
   ok((await home.r('/catalog.json')).s === 401, 'maison sans compte bloquée');
-  ok((await v.form('/__login', { pin: '1234' })).s === 401, 'ancien PIN refusé');
+  x = await v.form('/__login', { pin: '1234' });
+  ok(x.l === '/' && !v.c.ap_compte && !v.c.ap_vitrine && (await v.state()).s === 401, 'plus aucun code');
   // L'ancien cookie PIN n'ouvre rien
   const old = new U('1.1.1.1');
   old.c = e.c;
@@ -301,12 +302,6 @@ try {
       (await L.state()).j.profiles[0].name === 'Léa2',
     'léa se renomme'
   );
-  // Code de secours
-  const tv = new U('5.5.5.6');
-  ok((await tv.form('/__login', { pin: '654321' })).l === '/', 'code secours');
-  x = (await tv.state()).j;
-  ok(x.profiles.length === 1 && x.profiles[0].id === 'alex' && !x.account.admin, 'secours: alex seul');
-  ok((await tv.r('/__api/access')).s === 403, 'secours sans gestion');
   const R = 'audrey@test.example';
   ok((await L.act({ action: 'claim', id: 'kids-2', email: R })).s === 403, 'réserver: admin seul');
   ok((await A.act({ action: 'claim', id: 'kids-2', email: 'nul' })).s === 409, 'e-mail invalide');
@@ -443,7 +438,7 @@ try {
   ok(daily().length === 14, '14 jours gardés');
   // Essais simultanés du code
   const burst = await Promise.all(
-    Array.from({ length: 30 }, (_, i) => new U('3.3.3.9', PORTS[i % PORTS.length]).form('/__login', { pin: '222222' }))
+    Array.from({ length: 30 }, (_, i) => new U('3.3.3.9', PIN_PORTS[i % PIN_PORTS.length]).form('/__login', { pin: '222222' }))
   );
   ok(burst.filter((r) => r.s === 401).length === 5, '5 essais simultanés au plus');
   // Déconnecter tous mes appareils
@@ -451,14 +446,7 @@ try {
   await A2.google('alex');
   const L2 = (await L.state()).s;
   ok((await A2.state()).s === 200, 'second appareil');
-  ok((await tv.post('/__api/deconnexion', {})).s === 403, 'pas avec le code de secours');
-  ok(
-    (await A2.post('/__api/deconnexion', {})).s === 200 &&
-      (await A.state()).s === 401 &&
-      (await A2.state()).s === 401 &&
-      (await tv.state()).s === 401,
-    'tous les appareils fermés'
-  );
+  ok((await A2.post('/__api/deconnexion', {})).s === 200 && (await A.state()).s === 401 && (await A2.state()).s === 401, 'tous les appareils fermés');
   ok((await L.state()).s === L2, 'les autres comptes restent connectés');
   await A.google('alex');
   ok((await A.state()).j.account.admin, 'admin revient');

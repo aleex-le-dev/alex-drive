@@ -5,7 +5,7 @@
  * Actif seulement si GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET sont renseignés ; sinon gate.php garde l'accès par code PIN.
  *
  * Tout est rangé dans .ap-state.json, sous « access » (profils et reprises restent au même endroit qu'avant) :
- *   adminProfile  profil d'Alex, le seul que le code de secours ouvre
+ *   adminProfile  profil d'Alex, impossible à supprimer
  *   spaces        un espace par foyer : propriétaire, réseaux confirmés, titres visibles ('all' ou liste)
  *   accounts      un compte = une identité Google, et ses profils
  *   profileSpace  profil → espace ; un profil sans compte attend d'être rattaché, il n'est jamais supprimé tout seul
@@ -150,33 +150,22 @@ function ax_redirect(string $url): void
   exit;
 }
 
-function ax_pin_epoch(array $cfg, array $state): string
-{
-  return 'pin' . substr((string)$cfg['hash'], 0, 24) . ($state['access']['pinEpoch'] ?? '');
-}
-
-/** Ferme toutes les sessions du compte, celle-ci comprise ; pour l'admin, aussi celles ouvertes avec le code de secours. */
+/** Ferme toutes les sessions du compte, celle-ci comprise. */
 function ax_logout_all(array $me): void
 {
-  if ($me['id'] === 'pin') ax_fail('Connectez-vous avec Google pour déconnecter vos appareils.', 403);
   ax_update(function (array $state) use ($me): array {
     if (isset($state['access']['accounts'][$me['id']])) $state['access']['accounts'][$me['id']]['epoch'] = bin2hex(random_bytes(8));
-    if ($me['admin']) $state['access']['pinEpoch'] = bin2hex(random_bytes(8));
     return $state;
   });
   echo '{"ok":true}';
 }
 
-/** Qui est connecté, et ce qu'il a le droit de voir. Le code de secours donne le seul profil d'Alex, sans droits de gestion. */
+/** Qui est connecté, et ce qu'il a le droit de voir. */
 function ax_context(array $cfg, array $state): ?array
 {
   $session = ax_open($cfg, 'session', $_COOKIE[AX_COOKIE] ?? null);
   if ($session === null) return null;
   $access = $state['access'];
-  if ($session['id'] === 'pin') {
-    if ($cfg['hash'] === '' || $session['epoch'] !== ax_pin_epoch($cfg, $state)) return null;
-    return ['id' => 'pin', 'admin' => false, 'owner' => false, 'space' => 'main', 'profiles' => [$access['adminProfile']], 'full' => true, 'name' => 'Alex', 'email' => ''];
-  }
   $account = $access['accounts'][$session['id']] ?? null;
   if ($account === null || $account['epoch'] !== $session['epoch'] || !isset($access['spaces'][$account['space']])) return null;
   $space = $access['spaces'][$account['space']];
@@ -206,12 +195,13 @@ function ax_space_here(array $cfg, array $state): ?string
 
 // ───────────── Pages ─────────────
 
+/** Petite salle de cinéma : rideau, faisceau du projecteur et fauteuils, en CSS et SVG seuls (aucun titre ni nom de la bibliothèque). */
 function ax_page(string $title, string $html, int $status = 200): void
 {
   http_response_code($status);
   header('Content-Type: text/html; charset=utf-8');
   header('Cache-Control: no-store');
-  header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'");
+  header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'self'");
   $title = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
   echo <<<HTML
 <!doctype html>
@@ -220,31 +210,54 @@ function ax_page(string $title, string $html, int $status = 200): void
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
-<meta name="theme-color" content="#141414">
+<meta name="theme-color" content="#0d0506">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Alex Drive">
+<meta property="og:description" content="Vidéothèque privée, sur invitation">
 <title>Alex Drive</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600&display=swap">
 <style>
 *{box-sizing:border-box}
-body{margin:0;min-height:100vh;background:#141414;color:#e5e5e5;font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-header{padding:24px;font:700 28px Impact,sans-serif;letter-spacing:.06em;color:#e50914}
-main{max-width:460px;margin:0 auto;padding:10vh 24px 64px;text-align:center}
-h1{margin:0 0 14px;font-size:clamp(28px,5vw,40px);font-weight:500;color:#fff}
-p{margin:0 0 24px;line-height:1.55;color:#b3b3b3}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;width:100%;padding:14px 20px;border:0;border-radius:6px;background:#fff;color:#1f1f1f;font:600 16px Inter,system-ui,sans-serif;text-decoration:none;cursor:pointer}
-.btn:hover{background:#ddd}
-.btn:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #e50914;outline-offset:3px}
-.link{padding-bottom:3px;color:#b3b3b3;text-decoration:none;background:linear-gradient(#e50914,#e50914) no-repeat right bottom/0 2px,linear-gradient(#555,#555) no-repeat left bottom/100% 1px;transition:background-size .3s,color .2s}
+html{background:#0d0506}
+body{position:relative;display:flex;min-height:100vh;min-height:100svh;margin:0;overflow-x:hidden;color:#f3e9e4;font-family:Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.room{position:fixed;inset:0;overflow:hidden;background:radial-gradient(90% 62% at 50% 34%,#3b1d1a 0,#1d0c0c 46%,#0d0506 78%)}
+.beam{position:absolute;inset:0;background:linear-gradient(#ffe9d621,#ffe9d608 62%,#ffe9d62e);clip-path:polygon(4% 0,96% 0,50.6% 100%,49.4% 100%);animation:lamp 5s steps(1) infinite}
+.curtain{position:absolute;top:0;bottom:0;width:50.5%;background:linear-gradient(#0000 55%,#0009),repeating-linear-gradient(90deg,#3d0307 0,#8f0711 5%,#c20d19 8%,#7a060e 12%,#3d0307 16.66%);box-shadow:0 0 60px #000;animation:open 1.9s .25s cubic-bezier(.7,0,.16,1) both}
+.curtain.l{left:0;transform-origin:left}
+.curtain.r{right:0;transform-origin:right}
+.seats{position:absolute;left:0;bottom:0;width:100%;height:clamp(90px,19vh,190px)}
+main{position:relative;width:100%;max-width:560px;margin:auto;padding:32px 28px clamp(130px,24vh,230px);text-align:center;animation:rise .9s 1.15s cubic-bezier(.22,1,.36,1) both}
+.logo{margin:0;font:400 clamp(76px,17vw,168px)/.84 'Bebas Neue',Impact,sans-serif;letter-spacing:.02em;white-space:nowrap;color:#e50914;text-shadow:0 0 42px #e5091480,0 0 3px #ff8a80}
+h1{margin:clamp(22px,4vh,38px) 0 12px;font-size:clamp(23px,3.4vw,31px);font-weight:600;line-height:1.2;letter-spacing:-.01em;color:#fff;text-wrap:balance}
+p{max-width:410px;margin:0 auto 26px;line-height:1.55;color:#d3c1bb;text-wrap:pretty;overflow-wrap:anywhere}
+form{margin:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:14px;width:100%;max-width:380px;min-height:56px;padding:14px 22px;border:0;border-radius:4px;background:#fff;color:#1f1f1f;font:600 17px Inter,system-ui,sans-serif;text-decoration:none;cursor:pointer;box-shadow:0 14px 44px #0009,0 0 0 0 #ffe9d600;transition:transform .25s cubic-bezier(.22,1,.36,1),box-shadow .25s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 18px 50px #000b,0 0 46px #ffe9d659}
+.btn:active{transform:none}
+.btn:focus-visible,.link:focus-visible{outline:3px solid #ff4a55;outline-offset:4px}
+.link{padding-bottom:3px;color:#d3c1bb;text-decoration:none;background:linear-gradient(#e50914,#e50914) no-repeat right bottom/0 2px,linear-gradient(#8a6f69,#8a6f69) no-repeat left bottom/100% 1px;transition:background-size .3s,color .2s}
 .link:hover,.link:focus-visible{color:#fff;background-position:left bottom;background-size:100% 2px,100% 1px}
-details{margin-top:40px;color:#8c8c8c}
-summary{cursor:pointer}
-form.pin{display:flex;gap:10px;margin-top:16px}
-input{flex:1;min-width:0;padding:12px;border:1px solid #666;border-radius:6px;background:#222;color:#fff;font-size:20px;text-align:center;letter-spacing:.3em}
-.pin .btn{width:auto}
-.err{color:#ff9a3c}
+.err{padding:12px 16px;border-left:3px solid #ff9a3c;background:#2a1408e6;color:#ffc285;text-align:left}
+@keyframes open{from{transform:none}to{transform:scaleX(.24)}}
+@keyframes rise{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@keyframes lamp{0%,100%{opacity:1}8%{opacity:.86}11%{opacity:1}54%{opacity:.92}57%{opacity:1}}
+@media(max-width:760px){@keyframes open{from{transform:none}to{transform:scaleX(.09)}}}
+@media(prefers-reduced-motion:reduce){.beam{animation:none}.curtain{animation-duration:.01s;animation-delay:0s}main{animation-duration:.01s;animation-delay:0s}}
 </style>
 </head>
-<body><header>ALEX DRIVE</header><main><h1>{$title}</h1>{$html}</main></body>
+<body>
+<div class="room" aria-hidden="true">
+<div class="beam"></div><div class="curtain l"></div><div class="curtain r"></div>
+<svg class="seats"><defs>
+<pattern id="b" width="92" height="190" patternUnits="userSpaceOnUse" x="46"><path fill="#2a0b0d" d="M6 190V34Q6 12 28 12H64Q86 12 86 34V190Z"/><path fill="none" stroke="#5d1a1c" stroke-width="2" d="M7 60V34Q7 13 28 13H64Q85 13 85 34V60"/></pattern>
+<pattern id="f" width="138" height="190" patternUnits="userSpaceOnUse"><path fill="#0a0304" d="M8 190V84Q8 52 40 52H98Q130 52 130 84V190Z"/><path fill="none" stroke="#3a1012" stroke-width="2" d="M9 120V84Q9 53 40 53H98Q129 53 129 84V120"/></pattern>
+</defs><rect width="100%" height="100%" fill="url(#b)"/><rect width="100%" height="100%" fill="url(#f)"/></svg>
+</div>
+<main><div class="logo">ALEX DRIVE</div><h1>{$title}</h1>{$html}</main>
+</body>
 </html>
 HTML;
   exit;
@@ -260,9 +273,7 @@ function ax_google_button(string $invite = ''): string
 function ax_login_page(array $cfg, ?string $error = null, int $status = 200): void
 {
   $message = $error === null ? '' : '<p class="err" role="alert">' . htmlspecialchars($error, ENT_QUOTES, 'UTF-8') . '</p>';
-  $pin = $cfg['hash'] === '' ? '' : '<details' . ($status === 200 ? '' : ' open') . '><summary>Code de secours</summary><form class="pin" method="post" action="/__login" autocomplete="off">'
-    . '<input type="password" name="pin" inputmode="numeric" maxlength="6" aria-label="Code de secours" required><button class="btn" type="submit">Valider</button></form></details>';
-  ax_page('Se connecter', $message . '<p>Vidéothèque privée, sur invitation.</p>' . ax_google_button() . $pin, $status);
+  ax_page('Installez-vous, la séance est privée.', $message . '<p>Vos films et vos séries vous attendent. On entre ici sur invitation, avec son compte Google.</p>' . ax_google_button(), $status);
 }
 
 /** Compte Google identifié mais sans espace : attente d'un accord, ou proposition de rejoindre l'espace du Wi-Fi. */
@@ -442,7 +453,7 @@ function ax_public_state(array $cfg, array $state, array $me): array
     'profiles' => array_values(array_filter($state['profiles'], function ($profile) use ($me) { return in_array($profile['id'], $me['profiles'], true); })),
     'data' => (object)array_intersect_key($state['data'], array_flip($me['profiles'])),
     'account' => ['name' => $me['name'], 'email' => $me['email'], 'admin' => $me['admin'], 'owner' => $me['owner'], 'sync' => $me['full'],
-      'canAdd' => $me['id'] !== 'pin' && count(ax_space_profiles($state, $me['space'])) < AX_MAX_PROFILES,
+      'canAdd' => count(ax_space_profiles($state, $me['space'])) < AX_MAX_PROFILES,
       'askNetwork' => $me['owner'] && $me['space'] !== 'main' && !$state['access']['spaces'][$me['space']]['nets'] && $here === null,
       'requests' => count($requests)],
   ];
@@ -498,7 +509,7 @@ function ax_save_profiles(array $me, $input): void
     $before = $state;
     $wanted = array_column($profiles, null, 'id');
     foreach (array_diff($me['profiles'], array_keys($wanted)) as $id) {
-      if ($me['id'] === 'pin' || $id === $state['access']['adminProfile']) {
+      if ($id === $state['access']['adminProfile']) {
         $error = 'Ce profil ne peut pas être supprimé.';
         return $before;
       }
@@ -507,7 +518,7 @@ function ax_save_profiles(array $me, $input): void
     foreach ($wanted as $id => $profile) {
       $id = (string)$id;
       if (!in_array($id, $me['profiles'], true)) {
-        if ($me['id'] === 'pin' || ax_profile($state, $id) !== null || count(ax_space_profiles($state, $me['space'])) >= AX_MAX_PROFILES) {
+        if (ax_profile($state, $id) !== null || count(ax_space_profiles($state, $me['space'])) >= AX_MAX_PROFILES) {
           $error = 'Impossible d’ajouter ce profil (5 au maximum par espace).';
           return $before;
         }
@@ -524,16 +535,9 @@ function ax_save_profiles(array $me, $input): void
   echo '{"ok":true}';
 }
 
-/** Le code de secours agit pour Alex : ses images sont rangées avec les siennes. */
-function ax_avatar_owner(array $me): string
-{
-  return $me['id'] === 'pin' ? 'admin' : $me['id'];
-}
-
 /** Images importées par ce compte, ou utilisées par ses profils ; l'admin voit aussi celles d'avant les comptes. */
 function ax_avatars(array $state, array $me): array
 {
-  $owner = ax_avatar_owner($me);
   $mine = [];
   foreach ($state['profiles'] as $profile) if (in_array($profile['id'], $me['profiles'], true)) $mine[] = $profile['avatar'];
   $files = (array)glob(__DIR__ . '/avatars/*.jpg');
@@ -543,7 +547,7 @@ function ax_avatars(array $state, array $me): array
     if (preg_match('/^([a-f0-9]{16})\.jpg$/', basename((string)$file), $match) !== 1) continue;
     $avatar = 'custom:' . $match[1];
     $owners = $state['access']['avatars'][$avatar] ?? null;
-    if (in_array($avatar, $mine, true) || ($owners === null ? $me['admin'] : in_array($owner, $owners, true))) $out[] = $avatar;
+    if (in_array($avatar, $mine, true) || ($owners === null ? $me['admin'] : in_array($me['id'], $owners, true))) $out[] = $avatar;
   }
   return $out;
 }
@@ -554,7 +558,7 @@ function ax_avatar_delete(array $me, string $avatar): void
   if (preg_match('/^custom:([a-f0-9]{16})$/', $avatar, $match) !== 1) ax_fail('Image inconnue');
   ax_update(function (array $state) use ($me, $avatar, $match): array {
     if (!in_array($avatar, ax_avatars($state, $me), true)) return $state;
-    $owners = array_values(array_diff($state['access']['avatars'][$avatar] ?? [], [ax_avatar_owner($me)]));
+    $owners = array_values(array_diff($state['access']['avatars'][$avatar] ?? [], [$me['id']]));
     $used = count($owners) > 0;
     foreach ($state['profiles'] as $index => $profile) {
       if ($profile['avatar'] !== $avatar) continue;
@@ -575,7 +579,7 @@ function ax_avatar_added(array $me, string $avatar): void
 {
   ax_update(function (array $state) use ($me, $avatar): array {
     $owners = $state['access']['avatars'][$avatar] ?? [];
-    if (!in_array(ax_avatar_owner($me), $owners, true)) $owners[] = ax_avatar_owner($me);
+    if (!in_array($me['id'], $owners, true)) $owners[] = $me['id'];
     $state['access']['avatars'][$avatar] = $owners;
     return $state;
   });
