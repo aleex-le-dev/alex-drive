@@ -669,7 +669,13 @@ function apc_new_item(array $cfg, string $itemId, array $parsed, ?int $tmdbId): 
     $data = apc_tmdb($cfg, "/$type/$tmdbId", ['append_to_response' => ($movie ? 'credits' : 'aggregate_credits') . ',keywords,videos', 'include_video_language' => 'fr,en,null']);
     $ages = apc_ages($cfg, $type, $tmdbId);
     $overview = (string)($data['overview'] ?? '');
-    if ($overview === '') $overview = (string)(apc_tmdb($cfg, "/$type/$tmdbId", ['language' => 'en-US'])['overview'] ?? '');
+    if ($overview === '') {
+      try {
+        $overview = (string)(apc_tmdb($cfg, "/$type/$tmdbId", ['language' => 'en-US'])['overview'] ?? '');
+      } catch (Throwable $error) {
+        // le film est ajouté sans résumé
+      }
+    }
     $images = apc_images($cfg, ["$itemId-poster" => ['w500', $data['poster_path'] ?? null], "$itemId-backdrop" => ['w1280', $data['backdrop_path'] ?? null]]);
     $year = (int)substr((string)($data[$movie ? 'release_date' : 'first_air_date'] ?? ''), 0, 4);
     $directors = $movie

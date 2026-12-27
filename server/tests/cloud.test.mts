@@ -48,6 +48,11 @@ let disk = [],
 const freebox = http.createServer((request, response) => {
   const reply = (result) => response.end(JSON.stringify({ success: true, result }));
   const url = decodeURIComponent(request.url);
+  if (url.startsWith('/tmdb/')) {
+    if (url.includes('en-US')) return response.writeHead(404).end('{}');
+    const film = { id: 7, title: 'Delta', original_title: 'Delta', release_date: '2004-01-01', overview: '' };
+    return response.end(JSON.stringify(url.includes('/movie/7?') ? film : { results: url.includes('/search/') ? [film] : [] }));
+  }
   if (url === '/api_version') return response.end(JSON.stringify({ api_base_url: '/api/', api_version: '8.0' }));
   if (url.endsWith('/login/')) return reply({ challenge: 'x' });
   if (url.endsWith('/login/session/')) return reply({ session_token: 's', permissions: { explorer: true } });
@@ -112,6 +117,14 @@ echo json_encode(array_map(function ($path) use ($cfg) {
   same(catalog.items[0].files.map((entry) => [entry.name, entry.audioUrl]), [[after, sound]], 'le son suit');
   await php('start');
   same(read('.ap-cloud.json').doneIds, [], 'nouvelle synchro : liste neuve');
+
+  // Résumé anglais indisponible : le film est ajouté quand même, sans résumé
+  const settings = fs.readFileSync(root + '/ap-cloud.php', 'utf8');
+  fs.writeFileSync(root + '/ap-cloud.php', settings.replace("'tmdb_key' => ''", "'tmdb_key' => 'k'").replace('https://api.themoviedb.org/3', `http://127.0.0.1:${freebox.address().port}/tmdb`));
+  disk = [after, 'Delta 2004.mkv'];
+  await php('start');
+  same((await php('step')).errors, [], 'ajout sans erreur');
+  same(read('catalog.json').items.find((entry) => entry.id === 'movie-7')?.overview, '', 'film ajouté sans résumé');
 
   // Scan du PC : un dossier illisible ne retire rien, un vrai retrait fonctionne toujours
   let folder = ['Alpha 2001.mkv', 'Beta 2002.mkv'];

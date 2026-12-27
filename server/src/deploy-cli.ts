@@ -279,6 +279,14 @@ async function withRetry<T>(label: string, task: () => Promise<T>): Promise<T> {
 
 const upload = (local: string, remote: string): Promise<unknown> => withRetry(path.posix.basename(remote), () => client.uploadFrom(local, remote));
 
+/** Fichier de la racine : envoyé sous un nom caché (jamais servi) puis renommé, un visiteur ne lit jamais un fichier à moitié écrit. */
+const publish = (local: string, name: string): Promise<unknown> =>
+  withRetry(name, async () => {
+    const temporary = remotePath(`.ap-envoi-${name}`);
+    await client.uploadFrom(local, temporary);
+    await client.rename(temporary, remotePath(name));
+  });
+
 async function syncDir(localDir: string, remoteDir: string, names: string[] | null, label: string, prune = true): Promise<void> {
   await withRetry(label, () => client.ensureDir(remoteDir));
   const listing = await withRetry(label, () => client.list(remoteDir));
@@ -314,10 +322,10 @@ try {
   await withRetry('racine', () => client.ensureDir(remoteRoot));
 
   // .htaccess et module des comptes d'abord : le portail ne doit jamais s'activer sans eux.
-  for (const name of ['.htaccess', 'ap-acces.php', 'gate.php', 'ap-config.php']) await upload(path.join(stageDir, name), remotePath(name));
+  for (const name of ['.htaccess', 'ap-acces.php', 'gate.php', 'ap-config.php']) await publish(path.join(stageDir, name), name);
   log('Passerelle d’accès privée en place.');
   if (cloudReady) {
-    for (const name of cloudFiles) await upload(path.join(stageDir, name), remotePath(name));
+    for (const name of cloudFiles) await publish(path.join(stageDir, name), name);
     log('Synchro directe activée : le site peut se mettre à jour PC éteint.');
   } else if (!config.cloudSync) {
     // Option désactivée : le jeton Freebox ne reste pas chez l'hébergeur.
@@ -335,7 +343,7 @@ try {
   const rootFiles = (await fs.readdir(distDir, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && entry.name !== 'index.html')
     .map((entry) => entry.name);
-  for (const name of rootFiles) await upload(path.join(distDir, name), remotePath(name));
+  for (const name of rootFiles) await publish(path.join(distDir, name), name);
   // Le site gère lui-même les sons et renouvelle les liens : ce qui est en ligne fait foi, le registre du PC n'est qu'un secours.
   const liveFile = path.join(stageDir, 'en-ligne.json');
   const published = (await withRetry('racine', () => client.list(remoteRoot))).some((entry) => entry.name === 'catalog.json');
@@ -352,8 +360,8 @@ try {
     if (skipLinks && known.id === file.id && known.downloadUrl) file.downloadUrl = known.downloadUrl;
   }
   await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
-  if (files.length > 0 || !published) await upload(path.join(stageDir, 'catalog.json'), remotePath('catalog.json'));
-  await upload(path.join(distDir, 'index.html'), remotePath('index.html'));
+  if (files.length > 0 || !published) await publish(path.join(stageDir, 'catalog.json'), 'catalog.json');
+  await publish(path.join(distDir, 'index.html'), 'index.html');
   await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Ancienne interface');
 
   log(`Publication terminée : ${items.length} titres, ${Object.keys(links).length} liens de téléchargement.`);

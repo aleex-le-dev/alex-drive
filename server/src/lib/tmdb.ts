@@ -89,16 +89,15 @@ function pickBest(results: SearchResult[], title: string, year: number | null): 
 interface Attempt {
   query: string;
   year: number | null;
-  /** Recherche approximative : le résultat doit contenir la requête dans son titre (ou correspondre à l'année). */
+  /** Recherche approximative : le résultat doit contenir la requête dans son titre. */
   strict: boolean;
 }
 
-function resultMatches(result: SearchResult, query: string, year: number | null): boolean {
+function resultMatches(result: SearchResult, query: string): boolean {
   const target = normalizeKey(query);
   const names = [result.title, result.name, result.original_title, result.original_name]
     .filter((name): name is string => Boolean(name))
     .map(normalizeKey);
-  void year;
   return names.some((name) => name.includes(target) || (name.split(' ').length >= 2 && target.includes(name)));
 }
 
@@ -151,7 +150,7 @@ export async function searchTmdb(type: MediaType, title: string, year: number | 
       const resultYear = Number((result.release_date ?? result.first_air_date ?? '').slice(0, 4));
       if (year && type === 'movie' && resultYear && Math.abs(resultYear - year) > 1) return false;
       if (attempt.strict && attempt.year && resultYear !== attempt.year) return false;
-      return !attempt.strict || resultMatches(result, attempt.query, attempt.year);
+      return !attempt.strict || resultMatches(result, attempt.query);
     });
     const best = pickBest(candidates, attempt.query, year);
     if (best) return best.id;

@@ -25,12 +25,6 @@ export function catalogRoutes(app: FastifyInstance, { store, scanner }: Deps): v
     };
   });
 
-  app.get<{ Params: { id: string } }>('/api/items/:id', async (request, reply) => {
-    const item = store.data.items[request.params.id];
-    if (!item) return reply.code(404).send({ error: 'Titre introuvable.' });
-    return store.toDTO(item);
-  });
-
   app.post<{ Params: { id: string }; Body: { tmdbId: number; type?: MediaType } }>(
     '/api/items/:id/match',
     {
