@@ -47,6 +47,7 @@ if (withScan) {
   scanner.start();
   await scanner.wait();
   const status = scanner.getStatus();
+  for (const message of status.errors) console.warn(`[deploy] ${message}`);
   if (status.phase === 'error') {
     console.warn(`[deploy] Scan impossible (${status.lastError}) → publication du catalogue déjà connu, sans modification.`);
   } else {
@@ -154,11 +155,15 @@ const audioTracks = JSON.parse(await fs.readFile(path.join(config.dataDir, 'audi
 >;
 // Le port d'accès distant de la Freebox peut changer : les sons suivent l'adresse à jour des liens vidéo.
 const shareOrigins = new Map(Object.values(links).map((link) => [new URL(link.url).hostname, new URL(link.url).origin]));
+const atCurrentOrigin = (value: string): string => {
+  if (!value.startsWith('http')) return value; // son encore chez l'hébergeur : /son/<id>.m4a
+  const url = new URL(value);
+  return value.replace(url.origin, shareOrigins.get(url.hostname) ?? url.origin);
+};
 const audioUrlOf = (fileId: string): string | null => {
   const track = audioTracks[fileId];
   if (track?.status !== 'done' || !track.url || track.relPath !== store.data.files[fileId]?.relPath) return null;
-  const url = new URL(track.url);
-  return track.url.replace(url.origin, shareOrigins.get(url.hostname) ?? url.origin);
+  return atCurrentOrigin(track.url);
 };
 type PublishedFile = ItemDTO['files'][number] & { downloadUrl: string | null; audioUrl: string | null; width?: number };
 // Largeurs réelles déjà mesurées (étiquette 4K) ; un fichier absent de la liste est jugé sur son nom.
@@ -274,7 +279,7 @@ async function withRetry<T>(label: string, task: () => Promise<T>): Promise<T> {
 
 const upload = (local: string, remote: string): Promise<unknown> => withRetry(path.posix.basename(remote), () => client.uploadFrom(local, remote));
 
-async function syncDir(localDir: string, remoteDir: string, names: string[] | null, label: string): Promise<void> {
+async function syncDir(localDir: string, remoteDir: string, names: string[] | null, label: string, prune = true): Promise<void> {
   await withRetry(label, () => client.ensureDir(remoteDir));
   const listing = await withRetry(label, () => client.list(remoteDir));
   const remoteFiles = new Map(listing.filter((entry) => entry.isFile).map((entry) => [entry.name, entry.size]));
@@ -295,7 +300,7 @@ async function syncDir(localDir: string, remoteDir: string, names: string[] | nu
   }
   let deleted = 0;
   for (const name of remoteFiles.keys()) {
-    if (wanted.has(name)) continue;
+    if (!prune || wanted.has(name)) continue;
     await withRetry(name, () => client.remove(path.posix.join(remoteDir, name))).catch(() => undefined);
     deleted++;
   }
@@ -319,9 +324,13 @@ try {
     for (const name of cloudFiles) await withRetry(name, () => client.remove(remotePath(name), true));
   }
 
-  await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Interface');
-  await syncDir(imagesDir, remotePath('images'), [...imageNames], 'Pochettes');
-  await syncDir(webImagesDir, remotePath('img'), webImageNames, 'Images WebP');
+  // Les anciens fichiers restent en place tant que l'index.html en ligne les utilise.
+  await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Interface', false);
+  // Catalogue vide (nouveau PC) : ne jamais effacer les images ni les titres déjà en ligne.
+  if (files.length > 0) {
+    await syncDir(imagesDir, remotePath('images'), [...imageNames], 'Pochettes');
+    await syncDir(webImagesDir, remotePath('img'), webImageNames, 'Images WebP');
+  }
 
   const rootFiles = (await fs.readdir(distDir, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && entry.name !== 'index.html')
@@ -338,13 +347,14 @@ try {
   for (const file of items.flatMap((item) => item.files)) {
     const known = online.get(file.id) ?? online.get(previousIds.get(file.id) ?? '');
     if (!known) continue;
-    file.audioUrl = known.audioUrl ?? null;
+    file.audioUrl = known.audioUrl ? atCurrentOrigin(known.audioUrl) : null;
     if (known.size === file.size) file.width ??= known.width;
     if (skipLinks && known.id === file.id && known.downloadUrl) file.downloadUrl = known.downloadUrl;
   }
   await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
-  await upload(path.join(stageDir, 'catalog.json'), remotePath('catalog.json'));
+  if (files.length > 0 || !published) await upload(path.join(stageDir, 'catalog.json'), remotePath('catalog.json'));
   await upload(path.join(distDir, 'index.html'), remotePath('index.html'));
+  await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Ancienne interface');
 
   log(`Publication terminée : ${items.length} titres, ${Object.keys(links).length} liens de téléchargement.`);
   const siteUrl = config.siteUrl.replace(/\/+$/, '');

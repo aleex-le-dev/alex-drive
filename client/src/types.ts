@@ -1,7 +1,6 @@
 export type MediaType = 'movie' | 'tv';
 export type Tab = 'home' | 'movies' | 'tv' | 'mylist';
 export type ViewMode = 'rows' | 'grid';
-export type HeroMode = 'banner' | 'coverflow';
 
 export type AvatarId = 'bounty' | 'red' | 'blue' | 'yellow' | 'green' | 'purple' | 'pink';
 

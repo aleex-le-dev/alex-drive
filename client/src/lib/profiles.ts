@@ -78,6 +78,9 @@ function flushProgress(keepalive = false): void {
 if (REMOTE) {
   setSyncHandlers({
     favorites: (profile, favorites) => {
+      // L'état chargé à l'ouverture suit, sinon revenir sur ce profil remettrait l'ancienne liste.
+      const data = remoteState?.data;
+      if (data && !Array.isArray(data)) data[profile] = { ...data[profile], favorites };
       void post('/__api/favorites', { profile, favorites }).catch(() => undefined);
     },
     progress: (profile, entry) => {
@@ -130,7 +133,7 @@ export async function loadProfiles(): Promise<Profile[]> {
 }
 
 export async function saveProfiles(list: Profile[], removed: string[] = []): Promise<void> {
-  if (REMOTE) await post('/__api/profiles', { profiles: list });
+  if (REMOTE) await post('/__api/profiles', { profiles: list, removed });
   writeLocalProfiles(list);
   for (const id of removed) clearProfileData(id);
 }
@@ -175,26 +178,6 @@ export function writeSelectedProfile(profileId: string | null): void {
   } catch {
     return;
   }
-}
-
-/** Recadre l'image en carré 256×256 JPEG dans le navigateur (photos lourdes, EXIF retiré). */
-export async function prepareAvatar(file: File): Promise<string> {
-  if (!file.type.startsWith('image/')) throw new Error('Choisissez un fichier image.');
-  let bitmap: ImageBitmap;
-  try {
-    bitmap = await createImageBitmap(file);
-  } catch {
-    throw new Error('Format d’image non pris en charge (utilisez JPG, PNG ou WebP).');
-  }
-  const side = Math.min(bitmap.width, bitmap.height);
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Traitement de l’image impossible.');
-  context.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, 256, 256);
-  bitmap.close();
-  return canvas.toDataURL('image/jpeg', 0.88);
 }
 
 /** Enregistre l'image : sur l'hébergeur en ligne (renvoie `custom:<hash>`), en local sinon (data URL). */

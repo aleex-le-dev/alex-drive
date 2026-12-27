@@ -362,7 +362,7 @@ if (strpos($path, '/__api/') === 0) {
   }
 
   if ($path === '/__api/profiles') {
-    ax_save_profiles($me, $body['profiles'] ?? null);
+    ax_save_profiles($me, $body['profiles'] ?? null, $body['removed'] ?? []);
     exit;
   }
 

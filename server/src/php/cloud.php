@@ -11,7 +11,6 @@
 declare(strict_types=1);
 
 const APC_BUDGET = 12.0; // secondes de travail par étape
-const APC_RENEW = 30 * 86400; // un lien Freebox est remplacé 30 jours avant d'expirer
 const APC_SOUNDS = '.AlexFlix-audio'; // dossier unique des sons sur le disque de la Freebox, masqué par le point
 const APC_IGNORED = ['$recycle.bin', 'system volume information', '@eadir', '#recycle', 'lost+found', '.trash', 'sample', 'samples',
   'extras', 'featurettes', 'found.000', 'musiques', 'musique', 'photos', 'enregistrements'];
@@ -258,14 +257,15 @@ final class ApcFreebox
     return ['files' => $files, 'complete' => !$failed, 'errors' => $failed];
   }
 
-  /** Liens existants encore valables 30 jours : [chemin base64 => token]. */
+  /** Liens existants loin de leur expiration (30 jours, ou un quart de leur durée ; même règle dans deploy-cli.ts) : [chemin base64 => token]. */
   public function links(): array
   {
     $result = $this->call('GET', '/share_link/');
+    $margin = max(1, min(30, intdiv($this->cfg['link_days'], 4))) * 86400;
     $out = [];
     foreach (($result['entries'] ?? $result) ?: [] as $link) {
       $expire = (int)($link['expire'] ?? 0);
-      if ($expire === 0 || $expire > time() + APC_RENEW) $out[(string)$link['path']] = (string)$link['token'];
+      if ($expire === 0 || $expire > time() + $margin) $out[(string)$link['path']] = (string)$link['token'];
     }
     return $out;
   }
@@ -816,7 +816,6 @@ function apc_expiring(array $cfg, array $files, array $valid): array
   return $out;
 }
 
-/** Remplace une partie des liens expirants dans le catalogue ; rend le nombre de liens changés. */
 /** Vidéos dont le son a disparu de la Freebox : lien retiré, le site le refera. Garde-fou : une liste douteuse ne change rien. */
 function apc_lost_sounds(array $sounds): array
 {
@@ -832,6 +831,7 @@ function apc_lost_sounds(array $sounds): array
   return count($lost) > $total * 0.2 ? [] : $lost;
 }
 
+/** Remplace une partie des liens expirants dans le catalogue ; rend le nombre de liens changés. */
 function apc_renew(array $cfg, ApcFreebox $freebox, stdClass $catalog, array &$state, array $valid, float $deadline): int
 {
   $changed = 0;
@@ -982,12 +982,12 @@ function apc_public(array $state): array
     'finishedAt' => $state['finishedAt'] ?? null, 'error' => $state['error'] ?? null];
 }
 
-/** Actions : status · check (compare sans rien changer) · start (prépare) · step (avance ~12 s). */
+/** Actions : status · start (prépare) · step (avance ~12 s). */
 function apc_handle(string $action): array
 {
   $cfg = require __DIR__ . '/ap-cloud.php';
   if ($action === 'status') return apc_public(apc_read_json('.ap-cloud.json', []));
-  if (!in_array($action, ['check', 'start', 'step'], true)) throw new RuntimeException('Action inconnue');
+  if (!in_array($action, ['start', 'step'], true)) throw new RuntimeException('Action inconnue');
   @set_time_limit(90);
   ignore_user_abort(true);
   $lock = fopen(__DIR__ . '/.ap-cloud.lock', 'c');
@@ -998,16 +998,13 @@ function apc_handle(string $action): array
   try {
     if ($action === 'step' && ($state['state'] ?? '') !== 'running') return apc_public($state);
     $freebox->open();
-    if ($action === 'check') {
-      $diff = apc_compare($cfg, $freebox);
-      return ['checkedAt' => apc_now(), 'state' => 'done', 'removed' => array_values($diff['removed']),
-        'added' => array_map(function ($file) { return basename($file['relPath']); }, $diff['added'])];
-    }
     if ($action === 'start') {
       $diff = apc_compare($cfg, $freebox);
       $sounds = $freebox->sounds();
+      // Synchro interrompue : ses ajouts restent connus, pour reconnaître les fichiers renommés à la fin.
+      $doneIds = ($state['state'] ?? '') === 'running' ? $state['doneIds'] : [];
       $state = ['state' => 'running', 'sounds' => $diff['added'] ? $sounds : [], 'lostSounds' => apc_lost_sounds($sounds), 'queue' => $diff['added'], 'total' => count($diff['added']), 'removed' => $diff['removed'],
-        'folders' => $diff['folders'], 'renew' => apc_expiring($cfg, $diff['files'], $freebox->links()), 'doneIds' => [], 'addedNames' => [], 'errors' => [], 'finishedAt' => null];
+        'folders' => $diff['folders'], 'renew' => apc_expiring($cfg, $diff['files'], $freebox->links()), 'doneIds' => $doneIds, 'addedNames' => [], 'errors' => [], 'finishedAt' => null];
       apc_write_json('.ap-cloud.json', $state);
       return apc_public($state);
     }

@@ -1,4 +1,4 @@
-import type { HeroMode, ViewMode } from '../types';
+import type { ViewMode } from '../types';
 
 export interface ProgressEntry {
   itemId: string;
@@ -9,7 +9,6 @@ export interface ProgressEntry {
 }
 
 export interface Prefs {
-  heroMode: HeroMode;
   view: ViewMode;
   volume: number;
   muted: boolean;
@@ -111,8 +110,6 @@ export function setActiveProfile(profileId: string): void {
   activeProfile = profileId;
   notifyStorage();
 }
-
-export const getActiveProfile = (): string => activeProfile;
 
 let favoritesCache: { key: string; raw: string | null; value: string[] } = { key: '', raw: null, value: [] };
 export function getFavorites(): string[] {
@@ -224,7 +221,7 @@ export function clearProfileData(profileId: string): void {
 }
 
 export function getPrefs(): Prefs {
-  return { heroMode: 'banner', view: 'rows', volume: 1, muted: false, ...read<Partial<Prefs>>(PREFS_KEY, {}) };
+  return { view: 'rows', volume: 1, muted: false, ...read<Partial<Prefs>>(PREFS_KEY, {}) };
 }
 
 export function setPrefs(patch: Partial<Prefs>, notify = false): void {

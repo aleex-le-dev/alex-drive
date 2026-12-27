@@ -82,6 +82,8 @@ export class Scanner {
   private status: ScanStatus = idleStatus();
   private running: Promise<void> | null = null;
   private rematching = false;
+  /** Un dossier ou un fichier n'a pas pu être lu : son absence ne prouve pas une suppression. */
+  private unreadable = false;
   private pendingItems = new Map<string, Promise<MediaItem>>();
   private pendingSeasons = new Map<string, Promise<void>>();
 
@@ -118,10 +120,13 @@ export class Scanner {
     this.status = { ...idleStatus(), running: true, full, phase: 'walking', startedAt: nowIso() };
     this.pendingItems.clear();
     this.pendingSeasons.clear();
+    this.unreadable = false;
     try {
       await ensureImagesDir();
       const found = await this.collect();
       this.status.filesFound = found.length;
+
+      if (full && this.unreadable) throw new Error('Scan complet annulé : un dossier est illisible, rien n’a été modifié.');
 
       this.store.baselineAt();
       const previous = this.store.data;
@@ -150,14 +155,13 @@ export class Scanner {
       }
 
       // Fichiers disparus : mémorisés pour reconnaître un renommage (même titre, même saison / épisode).
+      // Un dossier illisible ne doit jamais faire disparaître ses films : aucun retrait à ce scan.
       const gone = Object.values(working.files)
-        .filter((file) => !seen.has(file.id))
+        .filter((file) => !this.unreadable && !seen.has(file.id))
         .map((file) => ({ id: file.id, itemId: file.itemId, season: file.season, episode: file.episode }));
-      for (const id of Object.keys(working.files)) {
-        if (!seen.has(id)) {
-          this.detach(working, id);
-          this.status.removedFiles++;
-        }
+      for (const { id } of gone) {
+        this.detach(working, id);
+        this.status.removedFiles++;
       }
 
       this.status.newFiles = todo.length;
@@ -265,6 +269,7 @@ export class Scanner {
       try {
         entries = await limit(() => freebox.listDir(encodedPath));
       } catch (error) {
+        this.unreadable = true;
         this.pushError(`Lecture Freebox impossible de « ${rel || config.freeboxMediaRoot} » : ${errorMessage(error)}`);
         if (!rel) throw new Error(`Dossier Freebox introuvable : ${config.freeboxMediaRoot} (${errorMessage(error)})`);
         return;
@@ -301,6 +306,7 @@ export class Scanner {
       try {
         entries = await fs.readdir(dir, { withFileTypes: true });
       } catch (error) {
+        this.unreadable = true;
         this.pushError(`Lecture impossible de « ${rel || '/'} » : ${errorMessage(error)}`);
         return;
       }
@@ -321,6 +327,7 @@ export class Scanner {
           if (stat.isFile()) out.push({ relPath, size: stat.size, mtimeMs: Math.round(stat.mtimeMs), ext });
           this.status.filesFound = out.length;
         } catch (error) {
+          this.unreadable = true;
           this.pushError(`stat impossible « ${relPath} » : ${errorMessage(error)}`);
         }
       }

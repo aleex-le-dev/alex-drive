@@ -3,6 +3,7 @@
  * Portail de la vitrine (gate.php + acces.php) testé avec un vrai PHP, un faux Google et des adresses IP simulées.
  * npm test · PHP_BIN : chemin de php s'il n'est pas dans le PATH · PHP_INI : php.ini avec curl, mbstring, openssl et gd.
  */
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -206,6 +207,12 @@ class U {
   }
 }
 const T = (u) => u.split('/').pop();
+/** Plus aucun écran ne crée un second foyer : le test l'écrit dans l'état, le cloisonnement doit tenir. */
+const edit = (change) => {
+  const s = JSON.parse(fs.readFileSync(G + '/.ap-state.json', 'utf8'));
+  change(s.access);
+  fs.writeFileSync(G + '/.ap-state.json', JSON.stringify(s));
+};
 try {
   // Google non configuré : site fermé, même à la maison
   let x;
@@ -271,7 +278,7 @@ try {
   );
   ok((await L.r('/catalog.json')).j.items.length === 2, 'léa garde le catalogue');
   ok((await z.google('zed', lt)).s === 403, 'lien unique');
-  ok((await L.r('/__api/access')).s === 403 && (await L.act({ action: 'invite' })).s === 403, 'léa sans gestion');
+  ok((await L.r('/__api/access')).s === 403 && (await L.act({ action: 'invite-member' })).s === 403, 'léa sans gestion');
   ok(
     (await L.post('/__api/favorites', { profile: 'alex', favorites: [] })).s === 404 &&
       (await L.post('/__api/progress', { profile: 'alex', entries: [] })).s === 404,
@@ -364,8 +371,9 @@ try {
   );
   ok((await a3.state()).s === 401, 'ami: eve toujours dehors');
   // Nouvel espace
-  x = await A.act({ action: 'invite' });
-  const nt = T(x.j.url);
+  for (const action of ['invite', 'catalog', 'forget-network']) ok((await A.act({ action, id: 'main' })).s === 409, 'action retirée ' + action);
+  const nt = 'ab'.repeat(24);
+  edit((a) => (a.invites['i' + crypto.createHash('sha256').update(nt).digest('hex')] = { exp: Math.floor(Date.now() / 1000) + 999, kind: 'space' }));
   const N = new U('7.7.7.7');
   ok((await N.google('nina', nt)).l === '/', 'nina entre');
   x = (await N.state()).j;
@@ -377,10 +385,9 @@ try {
     ok(!/SECRET/.test((await N.r(p)).t), 'contournement ' + p);
   o = (await A.r('/__api/access')).j;
   const ns = o.spaces.find((s) => !s.mine).id;
-  await A.act({ action: 'catalog', id: ns, full: false, items: ['movie-1'] });
+  edit((a) => (a.spaces[ns].catalog = ['movie-1']));
   c = await N.r('/catalog.json');
   ok(c.j.items.length === 1 && /SECRETa/.test(c.t) && !/SECRETb|Film B/.test(c.t), 'un seul titre');
-  ok((await N.act({ action: 'catalog', id: ns, full: true, items: [] })).s === 403, 'nina ne change pas son catalogue');
   ok((await N.r('/__api/cloud')).j.enabled === false, 'synchro cachée');
   // Wi-Fi
   const M = new U('7.7.7.7');
@@ -428,6 +435,10 @@ try {
   const add = (k) => [...own, ...Array.from({ length: k }, (_, i) => ({ id: 'n-' + i, name: 'N' + i, avatar: 'red' }))];
   ok((await N.post('/__api/profiles', { profiles: add(4) })).s === 409 && (await N.state()).j.profiles.length === 1, 'max 5');
   ok((await N.post('/__api/profiles', { profiles: add(3) })).s === 200 && !(await N.state()).j.account.canAdd, 'espace plein');
+  // Appareil resté ouvert avec une ancienne liste : rien n'est supprimé sans être cité
+  ok((await N.post('/__api/profiles', { profiles: own })).s === 200 && (await N.state()).j.profiles.length === 4, 'ancienne liste: aucun profil perdu');
+  ok((await N.post('/__api/profiles', { profiles: add(2), removed: ['n-2', 'alex'] })).s === 200 && (await N.state()).j.profiles.length === 3, 'profil cité supprimé');
+  ok((await A.state()).j.profiles.length === 1, 'supprimer: jamais celui d’un autre');
   // Valeurs piégées, sauvegarde du jour, fichier abîmé
   const F = G + '/.ap-state.json',
     size = () => fs.statSync(F).size;

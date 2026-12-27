@@ -511,16 +511,20 @@ function ax_fail(string $message, int $status = 400): void
   exit;
 }
 
-/** Enregistre les profils du compte. Ceux des autres ne sont jamais lus ni touchés, même si la requête les cite. */
-function ax_save_profiles(array $me, $input): void
+/**
+ * Enregistre les profils du compte. Ceux des autres ne sont jamais lus ni touchés, même si la requête les cite.
+ * Seuls les profils cités dans $removed sont supprimés : un appareil resté ouvert peut ignorer un profil ajouté ailleurs.
+ */
+function ax_save_profiles(array $me, $input, $removed): void
 {
   $profiles = ap_clean_profiles($input);
   if ($profiles === null) ax_fail('Profils invalides (1 à 5, nom de 1 à 20 caractères)');
+  $removed = array_filter((array)$removed, 'is_string');
   $error = null;
-  ax_update(function (array $state) use ($me, $profiles, &$error): array {
+  ax_update(function (array $state) use ($me, $profiles, $removed, &$error): array {
     $before = $state;
     $wanted = array_column($profiles, null, 'id');
-    foreach (array_diff($me['profiles'], array_keys($wanted)) as $id) {
+    foreach (array_diff(array_intersect($me['profiles'], $removed), array_keys($wanted)) as $id) {
       if ($id === $state['access']['adminProfile']) {
         $error = 'Ce profil ne peut pas être supprimé.';
         return $before;
@@ -647,7 +651,7 @@ function ax_action(array $cfg, array $me, array $body): array
   $id = is_string($body['id'] ?? null) ? $body['id'] : '';
   $error = null;
   $url = null;
-  if (in_array($action, ['invite', 'invite-member', 'claim', 'keep', 'revoke', 'catalog'], true) && !$me['admin']) ax_fail('Réservé à l’administrateur.', 403);
+  if (in_array($action, ['invite-member', 'claim', 'keep', 'revoke'], true) && !$me['admin']) ax_fail('Réservé à l’administrateur.', 403);
   $manages = function (?string $space) use ($me): bool { return $space !== null && ($me['admin'] || $space === $me['space']); };
   $rule = ax_net_rule();
   $here = ax_space_here($cfg, ax_state());
@@ -658,7 +662,6 @@ function ax_action(array $cfg, array $me, array $body): array
       return isset($state['access']['profileSpace'][$profile]) && $profile !== $state['access']['adminProfile'] && ax_holder($state, $profile) === null;
     };
     switch ($action) {
-      case 'invite':
       case 'invite-member':
       case 'claim':
         if ($action === 'invite-member') {
@@ -688,7 +691,7 @@ function ax_action(array $cfg, array $me, array $body): array
           $access['invites']['i' . hash('sha256', $token)] = ['exp' => time() + AX_RESERVE_TTL, 'kind' => 'profile', 'profile' => $id, 'email' => $email];
           return $state;
         }
-        $access['invites']['i' . hash('sha256', $token)] = ['exp' => time() + AX_INVITE_TTL] + ($action === 'claim' ? ['kind' => 'profile', 'profile' => $id] : ['kind' => $action === 'invite-member' ? 'member' : 'space']);
+        $access['invites']['i' . hash('sha256', $token)] = ['exp' => time() + AX_INVITE_TTL] + ($action === 'claim' ? ['kind' => 'profile', 'profile' => $id] : ['kind' => 'member']);
         $url = $cfg['site'] . '/__invitation/' . $token;
         return $state;
       case 'keep':
@@ -697,15 +700,6 @@ function ax_action(array $cfg, array $me, array $body): array
         return $state;
       case 'revoke':
         unset($access['invites'][$id]);
-        return $state;
-      case 'catalog':
-        if (!isset($access['spaces'][$id]) || $id === 'main') {
-          $error = 'Espace inconnu.';
-          return $state;
-        }
-        $items = [];
-        foreach ((array)($body['items'] ?? []) as $item) if (is_string($item) && preg_match('/^[a-z0-9-]{1,64}$/', $item)) $items[$item] = true;
-        $access['spaces'][$id]['catalog'] = ($body['full'] ?? false) === true ? 'all' : array_map('strval', array_keys($items));
         return $state;
       case 'accept':
       case 'refuse':
@@ -737,9 +731,6 @@ function ax_action(array $cfg, array $me, array $body): array
         if (!$me['owner'] || $me['space'] === 'main') $error = 'Réseau déjà géré par le site.';
         elseif ($rule === null || ($here !== null && $here !== $me['space'])) $error = 'Ce réseau est déjà associé à un autre espace.';
         elseif ($here === null) $access['spaces'][$me['space']]['nets'] = array_slice(array_merge([$rule], $access['spaces'][$me['space']]['nets']), 0, 4);
-        return $state;
-      case 'forget-network':
-        if ($me['owner']) $access['spaces'][$me['space']]['nets'] = [];
         return $state;
       case 'remove':
         // Accès coupé tout de suite ; le profil reste en attente, avec sa liste et ses reprises.

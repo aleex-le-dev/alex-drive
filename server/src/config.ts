@@ -57,7 +57,6 @@ export const config = {
   jwtExpiresSeconds: parseDuration(str('JWT_EXPIRES_IN', '7d'), 604800),
   cookieSecure: bool('COOKIE_SECURE', false),
   trustProxy: bool('TRUST_PROXY', false),
-  corsOrigin: list('CORS_ORIGIN', []),
   scanOnStart: bool('SCAN_ON_START', true),
   scanIntervalMinutes: int('SCAN_INTERVAL_MINUTES', 60),
   /** Pochettes WebP au moment du deploy (aucune conversion de son ou de vidéo). */
@@ -67,7 +66,7 @@ export const config = {
   scanExclude: list('SCAN_EXCLUDE', []).map((name) => name.toLowerCase()),
   freeboxUrl:str('FREEBOX_URL', 'http://mafreebox.freebox.fr').replace(/\/+$/, ''),
   freeboxMediaRoot: str('FREEBOX_MEDIA_ROOT', '/Disque dur/Vidéos').replace(/\\/g, '/').replace(/\/+$/, ''),
-  freeboxLinkDays: int('FREEBOX_LINK_DAYS', 365),
+  freeboxLinkDays: int('FREEBOX_LINK_DAYS', 90),
   freeboxDomain: str('FREEBOX_DOMAIN').toLowerCase(),
   /** Comptes Google : seule entrée de la vitrine. */
   googleClientId: str('GOOGLE_CLIENT_ID'),
@@ -87,8 +86,6 @@ export const config = {
   ftpRemoteDir: str('FTP_REMOTE_DIR', '/')
 };
 
-export type AppConfig = typeof config;
-
 export function validateConfig(scope: 'server' | 'scan' | 'deploy' | 'deploy-scan' = 'server'): string[] {
   const errors: string[] = [];
   if (!['auto', 'smb', 'freebox'].includes(config.scanSource)) errors.push('SCAN_SOURCE doit valoir auto, smb ou freebox.');
@@ -97,6 +94,7 @@ export function validateConfig(scope: 'server' | 'scan' | 'deploy' | 'deploy-sca
   if (scope === 'server' && config.masterPassword.length < 8) errors.push('MASTER_PASSWORD doit contenir au moins 8 caractères.');
   if (scope === 'server' || scope.startsWith('deploy')) {
     if (config.jwtSecret.length < 32) errors.push('JWT_SECRET doit contenir au moins 32 caractères.');
+    if (config.jwtSecret.startsWith('remplacer-par')) errors.push('JWT_SECRET est encore la valeur d’exemple : générez la vôtre (commande dans .env.example).');
   }
   if (scope.startsWith('deploy')) {
     if (!config.googleClientId || !config.googleClientSecret) errors.push('GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET sont obligatoires.');

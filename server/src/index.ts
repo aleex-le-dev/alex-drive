@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
-import cors from '@fastify/cors';
 import jwt from '@fastify/jwt';
 import fastifyStatic from '@fastify/static';
 import { config, validateConfig } from './config.js';
@@ -31,7 +30,6 @@ const app = Fastify({
   bodyLimit: 64 * 1024
 });
 
-await app.register(cors, { origin: config.corsOrigin.length > 0 ? config.corsOrigin : false, credentials: true });
 await app.register(cookie);
 await app.register(jwt, {
   secret: config.jwtSecret,

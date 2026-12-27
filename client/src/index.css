@@ -135,25 +135,6 @@ button:disabled {
   animation: ap-kenburns 16s ease-out forwards;
 }
 
-/* Coverflow */
-.ap-coverflow .swiper-slide {
-  width: min(78vw, 860px);
-}
-.ap-coverflow .swiper-slide-shadow-left,
-.ap-coverflow .swiper-slide-shadow-right {
-  border-radius: 0.75rem;
-}
-.ap-coverflow .swiper-pagination-bullet {
-  background: rgba(255, 255, 255, 0.6);
-  opacity: 1;
-}
-.ap-coverflow .swiper-pagination-bullet-active {
-  background: #e50914;
-  width: 22px;
-  border-radius: 9999px;
-  transition: width 0.3s ease;
-}
-
 /* Skeleton */
 @keyframes ap-shimmer {
   0% {
