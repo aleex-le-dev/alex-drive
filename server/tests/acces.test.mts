@@ -249,9 +249,9 @@ try {
   ok(x.l === '/__google/echec' && !z.c.ap_compte, 'state faux');
   x = await z.r('/__google/echec');
   ok(x.s === 400 && /pas allée au bout/.test(x.t) && (await z.state()).s === 401, 'échec: page');
-  ok((await z.google('zed', null, { nonce: 'x' })).s === 502, 'nonce faux');
-  ok((await z.google('zed', null, { aud: 'autre' })).s === 502, 'aud faux');
-  ok((await z.google('zed', null, { email: 'alex@test.example', email_verified: false })).s === 502, 'email non vérifié');
+  ok((await z.google('zed', null, { nonce: 'x' })).l === '/__google/echec' && (await z.state()).s === 401, 'nonce faux');
+  ok((await z.google('zed', null, { aud: 'autre' })).l === '/__google/echec' && (await z.state()).s === 401, 'aud faux');
+  ok((await z.google('zed', null, { email: 'alex@test.example', email_verified: false })).l === '/__google/echec' && (await z.state()).s === 401, 'email non vérifié');
   ok((await z.google('zed', null, { email: 'alex@test.example' })).l === '/' && (await z.state()).s === 401, 'second compte même email ≠ admin');
   // Profil existant rattaché
   x = await A.act({ action: 'claim', id: 'lea-1' });
@@ -301,7 +301,7 @@ try {
   x = await A.act({ action: 'claim', id: 'kids-2', email: ' Audrey@test.example ' });
   ok(x.s === 200 && !x.j.url && x.j.invites.some((i) => i.email === R), 'réservé sans lien');
   const au = new U('4.4.4.4');
-  ok((await au.google('audrey', null, { email_verified: false })).s === 502, 'réservé: non vérifié refusé');
+  ok((await au.google('audrey', null, { email_verified: false })).l === '/__google/echec' && (await au.state()).s === 401, 'réservé: non vérifié refusé');
   const im = new U('4.4.4.5');
   await im.google('autre');
   ok((await im.state()).s === 401, 'réservé: autre adresse refusée');
@@ -328,6 +328,12 @@ try {
   x = await am.r(x.l);
   ok(x.s === 200 && /pas allée au bout/.test(x.t) && x.t.includes('?invitation=' + at), 'ami: peut réessayer');
   ok((await am.google('tom', at)).l === '/', 'ami: entre');
+  // Code Google refusé (déjà utilisé par le premier chargement) : pas d'erreur sans issue
+  const dup = new U('6.6.6.9');
+  ok((await dup.google('dup', at2, { nonce: 'faux' })).l === '/__invitation/' + at2 + '?reprise=1' && !dup.c.ap_compte, 'ami: code refusé, reprise');
+  // Navigateur intégré d'une application
+  const ua = async (agent) => (await dup.r('/__invitation/' + at2, { headers: { 'user-agent': agent } })).t;
+  ok(/dans Safari ou Chrome/.test(await ua('Mozilla/5.0 (iPhone) [FBAN/MessengerForiOS;FBAV/500]')) && !/dans Safari ou Chrome/.test(await ua('Mozilla/5.0 (iPhone) Version/26.0 Safari/604.1')), 'ami: avertissement application');
   // Retour de Google chargé deux fois, ou lien rouvert : déjà connecté, on entre
   x = await am.r('/__google/retour?code=x&state=y');
   ok(x.l === '/__google/echec' && (await am.r(x.l)).l === '/', 'ami: double retour');
@@ -352,9 +358,11 @@ try {
   ok((await a3.google('eve', at)).s === 403, 'ami: lien unique');
   ok((await am.google('tom', at2)).l === '/' && (await A.r('/__api/access')).j.invites.some((i) => i.member), 'ami: déjà inscrit, lien gardé');
   const full = (await A.state()).j.profiles;
-  await A.post('/__api/profiles', { profiles: [...full, { id: 'plein-1', name: 'Plein', avatar: 'red' }] });
-  ok((await a3.google('eve', at2)).s === 403 && (await a3.state()).s === 401, 'ami: espace plein refusé');
-  await A.post('/__api/profiles', { profiles: full });
+  ok(
+    (await A.post('/__api/profiles', { profiles: [...full, { id: 'plein-1', name: 'Plein', avatar: 'red' }] })).s === 409 && !(await am.state()).j.account.canAdd,
+    'ami: place gardée pour le lien envoyé'
+  );
+  ok((await a3.state()).s === 401, 'ami: eve toujours dehors');
   // Nouvel espace
   x = await A.act({ action: 'invite' });
   const nt = T(x.j.url);

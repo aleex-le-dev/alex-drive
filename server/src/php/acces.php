@@ -18,6 +18,7 @@ const AX_COOKIE = 'ap_compte';
 const AX_FLOW = 'ap_google';
 const AX_WAIT = 'ap_attente';
 const AX_RETRY = 'La connexion n’est pas allée au bout. Réessayez.';
+const AX_USED = 'Ce lien a déjà servi ou a expiré. Si vous l’avez déjà utilisé, connectez-vous avec le même compte Google. Sinon, demandez un nouveau lien.';
 const AX_MAX_PROFILES = 5;
 const AX_INVITE_TTL = 7 * 86400;
 const AX_REQUEST_TTL = 7 * 86400;
@@ -75,6 +76,13 @@ function ax_profile(array $state, string $id): ?array
 function ax_space_profiles(array $state, string $space): array
 {
   return array_keys(array_filter($state['access']['profileSpace'], function ($value) use ($space) { return $value === $space; }));
+}
+
+/** Reste-t-il une place ? Un lien pas encore utilisé garde la sienne : l'invité ne doit pas trouver l'espace plein. */
+function ax_has_room(array $state, string $space): bool
+{
+  $waiting = $space !== 'main' ? 0 : count(array_filter($state['access']['invites'], function ($invite) { return $invite['kind'] === 'member' && $invite['exp'] >= time(); }));
+  return count(ax_space_profiles($state, $space)) + $waiting < AX_MAX_PROFILES;
 }
 
 /** Compte qui détient un profil, ou null s'il attend d'être rattaché. */
@@ -260,6 +268,13 @@ function ax_google_button(string $invite = ''): string
 }
 
 /** Page d'entrée : aucun nom ni avatar, un visiteur ne doit pas savoir qui a un espace ici. */
+/** Google refuse la connexion dans le navigateur intégré de certaines applications : autant le dire avant. */
+function ax_in_app_notice(): string
+{
+  return preg_match('#FBAN|FBAV|FB_IAB|Instagram|Messenger|Snapchat|TikTok|musical_ly|; wv\)#i', (string)($_SERVER['HTTP_USER_AGENT'] ?? '')) === 1
+    ? '<p class="err" role="alert">Ouvrez ce lien dans Safari ou Chrome : Google bloque souvent la connexion depuis cette application.</p>' : '';
+}
+
 function ax_login_page(array $cfg, ?string $error = null, int $status = 200): void
 {
   $message = $error === null ? '' : '<p class="err" role="alert">' . htmlspecialchars($error, ENT_QUOTES, 'UTF-8') . '</p>';
@@ -330,12 +345,12 @@ function ax_google_return(array $cfg, bool $https): void
   ap_set_cookie(AX_FLOW, '', time() - 3600, $https);
   $state = $_GET['state'] ?? '';
   $code = $_GET['code'] ?? '';
-  if ($flow === null || !is_string($state) || !is_string($code) || $code === '' || !hash_equals($flow['state'], $state)) {
+  $valid = $flow !== null && is_string($state) && is_string($code) && $code !== '' && hash_equals($flow['state'], $state);
+  $who = $valid ? ax_google_identity($cfg, $flow, $code) : null;
+  if ($who === null) {
     // Souvent un retour chargé deux fois : la page suivante voit si le premier a déjà connecté la personne. L'invitation reste sous la main.
     ax_redirect(isset($flow['invite']) ? '/__invitation/' . $flow['invite'] . '?reprise=1' : '/__google/echec');
   }
-  $who = ax_google_identity($cfg, $flow, $code);
-  if ($who === null) ax_login_page($cfg, 'Google n’a pas confirmé ce compte. Réessayez.', 502);
   ax_enter($cfg, $who, (string)($flow['invite'] ?? ''), $https);
 }
 
@@ -360,7 +375,7 @@ function ax_enter(array $cfg, array $who, string $token, bool $https): void
     if ($key === null) return $state;
     $invite = $access['invites'][$key] ?? null;
     if ($invite === null) {
-      if ($granted === null) $problem = 'Cette invitation a expiré ou a déjà servi. Demandez-en une nouvelle.';
+      if ($granted === null) $problem = AX_USED;
       return $state;
     }
     if ($invite['kind'] === 'profile') {
@@ -450,7 +465,7 @@ function ax_public_state(array $cfg, array $state, array $me): array
     'profiles' => array_values(array_filter($state['profiles'], function ($profile) use ($me) { return in_array($profile['id'], $me['profiles'], true); })),
     'data' => (object)array_intersect_key($state['data'], array_flip($me['profiles'])),
     'account' => ['name' => $me['name'], 'email' => $me['email'], 'admin' => $me['admin'], 'owner' => $me['owner'], 'sync' => $me['full'],
-      'canAdd' => count(ax_space_profiles($state, $me['space'])) < AX_MAX_PROFILES,
+      'canAdd' => ax_has_room($state, $me['space']),
       'askNetwork' => $me['owner'] && $me['space'] !== 'main' && !$state['access']['spaces'][$me['space']]['nets'] && $here === null,
       'requests' => count($requests)],
   ];
@@ -515,8 +530,8 @@ function ax_save_profiles(array $me, $input): void
     foreach ($wanted as $id => $profile) {
       $id = (string)$id;
       if (!in_array($id, $me['profiles'], true)) {
-        if (ax_profile($state, $id) !== null || count(ax_space_profiles($state, $me['space'])) >= AX_MAX_PROFILES) {
-          $error = 'Impossible d’ajouter ce profil (5 au maximum par espace).';
+        if (ax_profile($state, $id) !== null || !ax_has_room($state, $me['space'])) {
+          $error = 'Impossible d’ajouter ce profil (5 au maximum par espace, invitations en attente comprises).';
           return $before;
         }
         $state['profiles'][] = $profile;
@@ -647,9 +662,7 @@ function ax_action(array $cfg, array $me, array $body): array
       case 'invite-member':
       case 'claim':
         if ($action === 'invite-member') {
-          // Une place par lien en attente : aucun invité ne doit trouver l'espace plein.
-          $waiting = count(array_filter($access['invites'], function ($invite) { return $invite['kind'] === 'member'; }));
-          if (count(ax_space_profiles($state, 'main')) + $waiting >= AX_MAX_PROFILES) {
+          if (!ax_has_room($state, 'main')) {
             $error = 'Plus de place dans votre espace (5 profils, liens en attente compris).';
             return $state;
           }
@@ -711,9 +724,9 @@ function ax_action(array $cfg, array $me, array $body): array
           $error = 'Cette personne a déjà un espace.';
           return $state;
         }
-        $profile = ax_new_profile($state, $request['space'], $request['name']);
+        $profile = ax_has_room($state, $request['space']) ? ax_new_profile($state, $request['space'], $request['name']) : null;
         if ($profile === null) {
-          $error = 'Cet espace a déjà 5 profils.';
+          $error = 'Plus de place dans cet espace (5 profils, invitations en attente comprises).';
           return $state;
         }
         $access['accounts'][ax_id('c')] = ['sub' => $request['sub'], 'email' => $request['email'], 'name' => $request['name'], 'epoch' => bin2hex(random_bytes(8)),
@@ -781,10 +794,10 @@ function ax_public_routes(array $cfg, string $path, bool $https): void
     $gone = $invite === null || $invite['exp'] < time();
     // Lien rouvert après usage, ou reprise d'une connexion déjà réussie : on entre.
     if (($gone || isset($_GET['reprise'])) && ax_context($cfg, $state) !== null) ax_redirect('/');
-    if ($gone) ax_login_page($cfg, 'Cette invitation a expiré ou a déjà servi. Demandez-en une nouvelle.', 410);
+    if ($gone) ax_login_page($cfg, AX_USED, 410);
     $text = $invite['kind'] === 'profile'
       ? 'Connectez-vous une fois avec Google pour retrouver votre profil, avec votre liste et vos lectures en cours.'
       : ($invite['kind'] === 'member' ? 'Connectez-vous avec Google pour créer votre profil.' : 'Connectez-vous avec Google pour créer votre espace.');
-    ax_page('Vous êtes invité', (isset($_GET['reprise']) ? '<p class="err" role="alert">' . AX_RETRY . '</p>' : '') . "<p>{$text}</p>" . ax_google_button($match[1]));
+    ax_page('Vous êtes invité', (isset($_GET['reprise']) ? '<p class="err" role="alert">' . AX_RETRY . '</p>' : '') . ax_in_app_notice() . "<p>{$text}</p>" . ax_google_button($match[1]));
   }
 }
