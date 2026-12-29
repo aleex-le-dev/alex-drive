@@ -11,7 +11,6 @@
     "scan": "npm run scan --prefix server",
     "scan:full": "npm run scan:full --prefix server",
     "deploy": "npm run build:vitrine --prefix client && npm run deploy --prefix server",
-    "deploy:scan":"npm run build:vitrine --prefix client && npm run deploy --prefix server -- --scan",
     "test": "npm test --prefix server",
     "typecheck": "npm run typecheck --prefix server && npm run typecheck --prefix client"
   },

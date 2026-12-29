@@ -86,17 +86,17 @@ export const config = {
   ftpRemoteDir: str('FTP_REMOTE_DIR', '/')
 };
 
-export function validateConfig(scope: 'server' | 'scan' | 'deploy' | 'deploy-scan' = 'server'): string[] {
+export function validateConfig(scope: 'server' | 'scan' | 'deploy' = 'server'): string[] {
   const errors: string[] = [];
   if (!['auto', 'smb', 'freebox'].includes(config.scanSource)) errors.push('SCAN_SOURCE doit valoir auto, smb ou freebox.');
-  const needsMedia = scope === 'server' || (config.scanSource === 'smb' && scope !== 'deploy');
+  const needsMedia = scope === 'server' || config.scanSource === 'smb';
   if (needsMedia && !config.mediaPath) errors.push('MEDIA_PATH est obligatoire (ex : Z:\\Vidéos ou /mnt/freebox/Vidéos).');
   if (scope === 'server' && config.masterPassword.length < 8) errors.push('MASTER_PASSWORD doit contenir au moins 8 caractères.');
-  if (scope === 'server' || scope.startsWith('deploy')) {
+  if (scope === 'server' || scope === 'deploy') {
     if (config.jwtSecret.length < 32) errors.push('JWT_SECRET doit contenir au moins 32 caractères.');
     if (config.jwtSecret.startsWith('remplacer-par')) errors.push('JWT_SECRET est encore la valeur d’exemple : générez la vôtre (commande dans .env.example).');
   }
-  if (scope.startsWith('deploy')) {
+  if (scope === 'deploy') {
     if (!config.googleClientId || !config.googleClientSecret) errors.push('GOOGLE_CLIENT_ID et GOOGLE_CLIENT_SECRET sont obligatoires.');
     if (!config.adminEmail.includes('@')) errors.push('ADMIN_EMAIL (votre compte Google) est obligatoire.');
     if (!/^https:\/\/[^/]+\/?$/.test(config.siteUrl)) errors.push('SITE_URL doit être de la forme https://mon-site.fr.');

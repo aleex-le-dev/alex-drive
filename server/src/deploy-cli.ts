@@ -21,14 +21,12 @@ interface LinkRecord {
   relPath: string;
 }
 
-const args = new Set(process.argv.slice(2));
-const withScan = args.has('--scan');
 const distDir = path.join(PROJECT_ROOT, 'client', 'dist-vitrine');
 const linksFile = path.join(config.dataDir, 'share-links.json');
 const stageDir = path.join(config.dataDir, 'publish');
 const log = (message: string): void => console.log(`[deploy] ${message}`);
 
-const errors = validateConfig(withScan ? 'deploy-scan' : 'deploy');
+const errors = validateConfig('deploy');
 if (!existsSync(path.join(distDir, 'index.html'))) {
   errors.push('client/dist-vitrine absent : lancez « npm run deploy » depuis la racine (il compile la vitrine).');
 }
@@ -40,23 +38,22 @@ if (errors.length > 0) {
 const store = new CatalogStore(config.dataDir);
 await store.load();
 
-if (withScan) {
-  const scanner = new Scanner(store);
-  log('Scan de la bibliothèque…');
-  scanner.start();
-  await scanner.wait();
-  const status = scanner.getStatus();
-  for (const message of status.errors) console.warn(`[deploy] ${message}`);
-  if (status.phase === 'error') {
-    console.warn(`[deploy] Scan impossible (${status.lastError}) → publication du catalogue déjà connu, sans modification.`);
-  } else {
-    log(`Scan terminé : ${status.itemsTotal} titres (${status.newFiles} nouveaux fichiers).`);
-  }
+const scanner = new Scanner(store);
+log('Scan de la bibliothèque…');
+scanner.start();
+await scanner.wait();
+const status = scanner.getStatus();
+for (const message of status.errors) console.warn(`[deploy] ${message}`);
+// Le catalogue du PC peut être plus ancien que celui du site : sans scan réussi, rien n'est publié.
+if (status.phase === 'error') {
+  console.error(`[deploy] Scan impossible (${status.lastError}) : rien n’a été publié.`);
+  process.exit(1);
 }
+log(`Scan terminé : ${status.itemsTotal} titres (${status.newFiles} nouveaux fichiers).`);
 
 const files = Object.values(store.data.files);
 if (files.length === 0) {
-  console.error('[deploy] Catalogue vide : lancez d’abord « npm run scan ».');
+  console.error('[deploy] Aucune vidéo trouvée : rien n’a été publié.');
   process.exit(1);
 }
 

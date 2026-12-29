@@ -75,8 +75,7 @@ Double-cliquer sur **`deploy.bat`** : scan du disque, pochettes TMDB, liens Free
 
 | Commande | Effet |
 |---|---|
-| `deploy.bat` | Scan + liens + mise en ligne |
-| `.\deploy.ps1 -SansScan` | Mise en ligne du catalogue actuel |
+| `deploy.bat` ou `npm run deploy` | Scan + liens + mise en ligne ; si le scan échoue, rien n'est publié |
 
 ## ✦ Synchro et son, depuis le site
 

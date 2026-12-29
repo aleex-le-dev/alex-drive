@@ -2,12 +2,7 @@
   AlexFlix - deploiement en un clic vers l'hebergeur (FTP integre, sans FileZilla)
 
   .\deploy.ps1             scan du disque Freebox + liens de telechargement + envoi FTP
-  .\deploy.ps1 -SansScan   liens de telechargement + envoi FTP (catalogue actuel)
 #>
-param(
-  [switch]$SansScan
-)
-
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 
@@ -39,24 +34,19 @@ try {
     Invoke-Npm @('run', 'setup') 'npm run setup a echoue.'
   }
 
-  if (-not $SansScan) {
-    $media = Get-EnvValue 'MEDIA_PATH'
-    if ($media -and (Test-Path -LiteralPath $media)) {
-      Write-Host "Scan via le disque monte : $media"
-    } else {
-      Write-Host "Disque non monte : scan via l'API Freebox OS ($(Get-EnvValue 'FREEBOX_MEDIA_ROOT'))"
-      Write-Host "Au premier lancement, validez 'AlexFlix' sur l'ecran de la Freebox." -ForegroundColor Yellow
-    }
+  $media = Get-EnvValue 'MEDIA_PATH'
+  if ($media -and (Test-Path -LiteralPath $media)) {
+    Write-Host "Scan via le disque monte : $media"
+  } else {
+    Write-Host "Disque non monte : scan via l'API Freebox OS ($(Get-EnvValue 'FREEBOX_MEDIA_ROOT'))"
+    Write-Host "Au premier lancement, validez 'AlexFlix' sur l'ecran de la Freebox." -ForegroundColor Yellow
   }
 
   Write-Step 'Compilation de la vitrine'
   Invoke-Npm @('run', 'build:vitrine', '--prefix', 'client') 'La compilation du site a echoue.'
 
-  $deployArgs = @('run', 'deploy', '--prefix', 'server', '--')
-  if (-not $SansScan) { $deployArgs += '--scan' }
-
   Write-Step 'Publication FTP'
-  Invoke-Npm $deployArgs 'La publication a echoue (voir le message ci-dessus).'
+  Invoke-Npm @('run', 'deploy', '--prefix', 'server') 'La publication a echoue (voir le message ci-dessus).'
 
   Write-Host ""
   $site = Get-EnvValue 'SITE_URL'
