@@ -3,11 +3,9 @@
 
   .\deploy.ps1             scan du disque Freebox + liens de telechargement + envoi FTP
   .\deploy.ps1 -SansScan   liens de telechargement + envoi FTP (catalogue actuel)
-  .\deploy.ps1 -SiteSeul   envoi de l'interface et du catalogue actuel, sans Freebox
 #>
 param(
-  [switch]$SansScan,
-  [switch]$SiteSeul
+  [switch]$SansScan
 )
 
 $ErrorActionPreference = 'Stop'
@@ -41,7 +39,7 @@ try {
     Invoke-Npm @('run', 'setup') 'npm run setup a echoue.'
   }
 
-  if (-not $SiteSeul -and -not $SansScan) {
+  if (-not $SansScan) {
     $media = Get-EnvValue 'MEDIA_PATH'
     if ($media -and (Test-Path -LiteralPath $media)) {
       Write-Host "Scan via le disque monte : $media"
@@ -55,8 +53,7 @@ try {
   Invoke-Npm @('run', 'build:vitrine', '--prefix', 'client') 'La compilation du site a echoue.'
 
   $deployArgs = @('run', 'deploy', '--prefix', 'server', '--')
-  if ($SiteSeul) { $deployArgs += '--no-links' }
-  elseif (-not $SansScan) { $deployArgs += '--scan' }
+  if (-not $SansScan) { $deployArgs += '--scan' }
 
   Write-Step 'Publication FTP'
   Invoke-Npm $deployArgs 'La publication a echoue (voir le message ci-dessus).'

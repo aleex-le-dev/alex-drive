@@ -77,7 +77,6 @@ Double-cliquer sur **`deploy.bat`** : scan du disque, pochettes TMDB, liens Free
 |---|---|
 | `deploy.bat` | Scan + liens + mise en ligne |
 | `.\deploy.ps1 -SansScan` | Mise en ligne du catalogue actuel |
-| `.\deploy.ps1 -SiteSeul` | Interface + catalogue, sans scan |
 
 ## ✦ Synchro et son, depuis le site
 
@@ -88,7 +87,6 @@ Avec `SYNC_HEBERGEUR=true` dans `.env`, puis un `deploy.bat`, le site se met à 
 - Les liens de partage Freebox sont valables 90 jours (`FREEBOX_LINK_DAYS`) et renouvelés pendant la synchro, avant leur expiration. Toujours un par un : des créations simultanées font planter l'API de la Freebox.
 - Le PC ne sert qu'à publier une nouvelle version du site : il ne convertit rien et aucun programme n'y tourne en fond.
 - Le jeton Freebox et la clé TMDB sont alors stockés chez l'hébergeur (`ap-cloud.php`, jamais servi). Pour les retirer : `SYNC_HEBERGEUR=false` puis `deploy.bat`.
-- `deploy.ps1 -SiteSeul` republie le catalogue du PC : un film ajouté entre-temps par la synchro directe revient à la synchro suivante.
 
 ## ✦ Stack
 

@@ -25,7 +25,7 @@ function DownloadLink({ file, label, className }: { file: MediaFileDTO; label?: 
   );
 }
 import { groupSagas, itemProgress, progressRatio, resumeFileId } from '../lib/catalog';
-import { capitalize, episodeLabel, formatRating, formatSize, itemMeta, seasonCount } from '../lib/format';
+import { episodeLabel, formatRating, formatSize, itemMeta, seasonCount } from '../lib/format';
 import type { ProgressEntry } from '../lib/storage';
 import { SmoothImg } from './SmoothImg';
 import { TrailerFullscreen } from './TrailerFullscreen';

@@ -23,7 +23,6 @@ interface LinkRecord {
 
 const args = new Set(process.argv.slice(2));
 const withScan = args.has('--scan');
-const skipLinks = args.has('--no-links');
 const distDir = path.join(PROJECT_ROOT, 'client', 'dist-vitrine');
 const linksFile = path.join(config.dataDir, 'share-links.json');
 const stageDir = path.join(config.dataDir, 'publish');
@@ -57,11 +56,8 @@ if (withScan) {
 
 const files = Object.values(store.data.files);
 if (files.length === 0) {
-  if (!skipLinks) {
-    console.error('[deploy] Catalogue vide : lancez d’abord « npm run scan » (ou deploy.ps1 -SiteSeul pour publier l’interface seule).');
-    process.exit(1);
-  }
-  log('Catalogue vide : publication de l’interface seule.');
+  console.error('[deploy] Catalogue vide : lancez d’abord « npm run scan ».');
+  process.exit(1);
 }
 
 let links: Record<string, LinkRecord> = {};
@@ -71,79 +67,77 @@ try {
   links = {};
 }
 
-if (!skipLinks) {
-  const freebox = new FreeboxClient(log);
-  await freebox.open();
-  try {
-    const domain = await freebox.resolveShareDomain();
-    if (domain) {
-      log(`Liens HTTPS servis par ${domain}.`);
-    } else {
-      console.warn(
-        '\n[deploy] ⚠ Aucun domaine Freebox avec certificat valide : les vidéos ne pourront pas être lues dans le navigateur (lien http bloqué sur un site https).\n' +
-          '          Freebox OS → Paramètres de la Freebox → Nom de domaine → Ajouter (ex : alexflix.freeboxos.fr), attendre le certificat, puis relancer le deploy.\n'
-      );
-    }
-    const shareLinks = await freebox.listShareLinks();
-    const remote = new Set(shareLinks.map((link) => link.token));
-    const now = Math.floor(Date.now() / 1000);
-    const expire = config.freeboxLinkDays > 0 ? now + config.freeboxLinkDays * 86400 : 0;
-    const renewMargin = Math.max(1, Math.min(30, Math.floor(config.freeboxLinkDays / 4))) * 86400;
-    let created = 0;
-    let kept = 0;
-    let failed = 0;
-    let removed = 0;
-
-    // Liens déjà créés par la synchro directe de l'hébergeur : repris au lieu d'en créer un second.
-    const byPath = new Map(shareLinks.filter((link) => !link.expire || link.expire - now > renewMargin).map((link) => [link.path, link]));
-    for (const file of files) {
-      const existing = links[file.id] ? undefined : byPath.get(toFreeboxPath(`${config.freeboxMediaRoot}/${file.relPath}`));
-      if (existing) links[file.id] = { token: existing.token, url: freebox.publicUrl(existing), expire: existing.expire ?? 0, relPath: file.relPath };
-    }
-
-    for (const [index, file] of files.entries()) {
-      const previous = links[file.id];
-      const stillValid =
-        previous !== undefined &&
-        previous.relPath === file.relPath &&
-        remote.has(previous.token) &&
-        (previous.expire === 0 || previous.expire - now > renewMargin);
-      if (stillValid) {
-        previous.url = freebox.shareUrl(previous.token, path.posix.basename(previous.relPath)) ?? previous.url;
-        kept++;
-      } else {
-        try {
-          const link = await freebox.createShareLink(`${config.freeboxMediaRoot}/${file.relPath}`, expire);
-          if (previous && remote.has(previous.token) && previous.token !== link.token) {
-            await freebox.deleteShareLink(previous.token).catch(() => undefined);
-          }
-          links[file.id] = { token: link.token, url: freebox.publicUrl(link), expire: link.expire ?? expire, relPath: file.relPath };
-          created++;
-        } catch (error) {
-          failed++;
-          if (previous) kept++;
-          console.warn(
-            `\n[deploy] Lien impossible pour « ${file.relPath} » : ${errorMessage(error)}${previous ? ' → ancien lien conservé (disque déconnecté ?)' : ''}`
-          );
-        }
-      }
-      process.stdout.write(`\r[deploy] Liens Freebox : ${index + 1}/${files.length}`);
-    }
-
-    for (const id of Object.keys(links)) {
-      if (store.data.files[id]) continue;
-      if (remote.has(links[id].token)) await freebox.deleteShareLink(links[id].token).catch(() => undefined);
-      delete links[id];
-      removed++;
-    }
-    process.stdout.write('\n');
-    log(`Liens : ${created} créés, ${kept} conservés, ${removed} supprimés, ${failed} échec(s).`);
-  } finally {
-    await freebox.close();
+const freebox = new FreeboxClient(log);
+await freebox.open();
+try {
+  const domain = await freebox.resolveShareDomain();
+  if (domain) {
+    log(`Liens HTTPS servis par ${domain}.`);
+  } else {
+    console.warn(
+      '\n[deploy] ⚠ Aucun domaine Freebox avec certificat valide : les vidéos ne pourront pas être lues dans le navigateur (lien http bloqué sur un site https).\n' +
+        '          Freebox OS → Paramètres de la Freebox → Nom de domaine → Ajouter (ex : alexflix.freeboxos.fr), attendre le certificat, puis relancer le deploy.\n'
+    );
   }
-  await fs.mkdir(config.dataDir, { recursive: true });
-  await fs.writeFile(linksFile, JSON.stringify(links, null, 2));
+  const shareLinks = await freebox.listShareLinks();
+  const remote = new Set(shareLinks.map((link) => link.token));
+  const now = Math.floor(Date.now() / 1000);
+  const expire = config.freeboxLinkDays > 0 ? now + config.freeboxLinkDays * 86400 : 0;
+  const renewMargin = Math.max(1, Math.min(30, Math.floor(config.freeboxLinkDays / 4))) * 86400;
+  let created = 0;
+  let kept = 0;
+  let failed = 0;
+  let removed = 0;
+
+  // Liens déjà créés par la synchro directe de l'hébergeur : repris au lieu d'en créer un second.
+  const byPath = new Map(shareLinks.filter((link) => !link.expire || link.expire - now > renewMargin).map((link) => [link.path, link]));
+  for (const file of files) {
+    const existing = links[file.id] ? undefined : byPath.get(toFreeboxPath(`${config.freeboxMediaRoot}/${file.relPath}`));
+    if (existing) links[file.id] = { token: existing.token, url: freebox.publicUrl(existing), expire: existing.expire ?? 0, relPath: file.relPath };
+  }
+
+  for (const [index, file] of files.entries()) {
+    const previous = links[file.id];
+    const stillValid =
+      previous !== undefined &&
+      previous.relPath === file.relPath &&
+      remote.has(previous.token) &&
+      (previous.expire === 0 || previous.expire - now > renewMargin);
+    if (stillValid) {
+      previous.url = freebox.shareUrl(previous.token, path.posix.basename(previous.relPath)) ?? previous.url;
+      kept++;
+    } else {
+      try {
+        const link = await freebox.createShareLink(`${config.freeboxMediaRoot}/${file.relPath}`, expire);
+        if (previous && remote.has(previous.token) && previous.token !== link.token) {
+          await freebox.deleteShareLink(previous.token).catch(() => undefined);
+        }
+        links[file.id] = { token: link.token, url: freebox.publicUrl(link), expire: link.expire ?? expire, relPath: file.relPath };
+        created++;
+      } catch (error) {
+        failed++;
+        if (previous) kept++;
+        console.warn(
+          `\n[deploy] Lien impossible pour « ${file.relPath} » : ${errorMessage(error)}${previous ? ' → ancien lien conservé (disque déconnecté ?)' : ''}`
+        );
+      }
+    }
+    process.stdout.write(`\r[deploy] Liens Freebox : ${index + 1}/${files.length}`);
+  }
+
+  for (const id of Object.keys(links)) {
+    if (store.data.files[id]) continue;
+    if (remote.has(links[id].token)) await freebox.deleteShareLink(links[id].token).catch(() => undefined);
+    delete links[id];
+    removed++;
+  }
+  process.stdout.write('\n');
+  log(`Liens : ${created} créés, ${kept} conservés, ${removed} supprimés, ${failed} échec(s).`);
+} finally {
+  await freebox.close();
 }
+await fs.mkdir(config.dataDir, { recursive: true });
+await fs.writeFile(linksFile, JSON.stringify(links, null, 2));
 
 if (!store.data.baselineAt && store.baselineAt()) await store.save();
 
@@ -334,11 +328,8 @@ try {
 
   // Les anciens fichiers restent en place tant que l'index.html en ligne les utilise.
   await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Interface', false);
-  // Catalogue vide (nouveau PC) : ne jamais effacer les images ni les titres déjà en ligne.
-  if (files.length > 0) {
-    await syncDir(imagesDir, remotePath('images'), [...imageNames], 'Pochettes');
-    await syncDir(webImagesDir, remotePath('img'), webImageNames, 'Images WebP');
-  }
+  await syncDir(imagesDir, remotePath('images'), [...imageNames], 'Pochettes');
+  await syncDir(webImagesDir, remotePath('img'), webImageNames, 'Images WebP');
 
   const rootFiles = (await fs.readdir(distDir, { withFileTypes: true }))
     .filter((entry) => entry.isFile() && entry.name !== 'index.html')
@@ -357,10 +348,9 @@ try {
     if (!known) continue;
     file.audioUrl = known.audioUrl ? atCurrentOrigin(known.audioUrl) : null;
     if (known.size === file.size) file.width ??= known.width;
-    if (skipLinks && known.id === file.id && known.downloadUrl) file.downloadUrl = known.downloadUrl;
   }
   await fs.writeFile(path.join(stageDir, 'catalog.json'), JSON.stringify(catalog));
-  if (files.length > 0 || !published) await publish(path.join(stageDir, 'catalog.json'), 'catalog.json');
+  await publish(path.join(stageDir, 'catalog.json'), 'catalog.json');
   await publish(path.join(distDir, 'index.html'), 'index.html');
   await syncDir(path.join(distDir, 'assets'), remotePath('assets'), null, 'Ancienne interface');
 

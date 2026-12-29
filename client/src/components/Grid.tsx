@@ -6,7 +6,6 @@ import { MediaCard } from './MediaCard';
 
 interface Props {
   title: string;
-  subtitle?: string;
   items: MediaItem[];
   progress: Record<string, ProgressEntry>;
   favorites: string[];
@@ -16,7 +15,7 @@ interface Props {
   onToggleFavorite: (id: string) => void;
 }
 
-export function Grid({ title, subtitle, items, progress, favorites, emptyLabel, onOpen, onPlay, onToggleFavorite }: Props) {
+export function Grid({ title, items, progress, favorites, emptyLabel, onOpen, onPlay, onToggleFavorite }: Props) {
   return (
     <section className="px-4 pb-10 pt-4 md:px-12">
       {title && (
