@@ -6,7 +6,7 @@ import { artUrl, downloadUrl } from '../lib/api';
 import { formatRating, formatSize, isUhd, itemMeta } from '../lib/format';
 import { getProgressMap } from '../lib/storage';
 import { lockScroll } from '../lib/scrollLock';
-import { DownloadLink } from './DownloadLink';
+import { CopyLink, DownloadLink } from './DownloadLink';
 import { SmoothImg } from './SmoothImg';
 import { TrailerFullscreen } from './TrailerFullscreen';
 
@@ -132,11 +132,11 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
           </div>
           {item.overview && <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-neutral-200">{item.overview}</p>}
 
-          <div className="mt-4 flex items-center gap-3">
+          <div className="mt-4 flex flex-wrap items-start justify-around gap-3">
             <button
               type="button"
               onClick={() => onPlay(item)}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-md bg-white py-3 text-base font-semibold text-black active:scale-[0.98]"
+              className="inline-flex basis-full items-center justify-center gap-2 rounded-md bg-white py-3 text-base font-semibold text-black active:scale-[0.98]"
             >
               <Play className="h-5 w-5 fill-current" /> {progress > 0.01 && progress < 0.95 ? 'Reprendre' : 'Lecture'}
             </button>
@@ -173,6 +173,14 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                 </span>
                 {formatSize(item.files[0].size)}
               </a>
+            )}
+            {download && (
+              <CopyLink
+                file={item.files[0]}
+                label="Copier le lien"
+                className="flex flex-col items-center gap-1 px-1 text-[11px] text-neutral-300"
+                iconClassName="grid h-10 w-10 place-items-center rounded-full text-white ring-1 ring-white/30"
+              />
             )}
           </div>
 
@@ -227,7 +235,10 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                           {meta?.runtime ? <span className="block text-xs text-neutral-400">{meta.runtime} min</span> : null}
                         </span>
                       </button>
-                      <DownloadLink file={file} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-300 active:bg-white/10" />
+                      <div className="shrink-0">
+                        <DownloadLink file={file} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-300 active:bg-white/10" />
+                        <CopyLink file={file} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-300 active:bg-white/10" />
+                      </div>
                     </li>
                   );
                 })}
