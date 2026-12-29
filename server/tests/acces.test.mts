@@ -359,6 +359,23 @@ try {
   ok((await am.post('/__api/favorites', { profile: 'alex', favorites: [] })).s === 404, 'ami: n’écrit pas chez alex');
   ok((await am.r('/catalog.json')).j.items.length === 2, 'ami: toute la bibliothèque');
   ok((await am.r('/__api/access')).s === 403, 'ami: pas de gestion');
+  // Profil Enfants : ouvert et modifiable par tout l'espace, supprimé par son seul compte
+  const petits = (kids) => au.post('/__api/profiles', { profiles: [{ id: 'kids-2', name: 'Petits', avatar: 'red', kids }] });
+  const liste = () => am.post('/__api/favorites', { profile: 'kids-2', favorites: ['movie-1'] });
+  ok((await liste()).s === 404 && !(await am.state()).j.shared.length, 'enfants: fermé tant que la case n’est pas cochée');
+  await petits(true);
+  ok((await liste()).s === 200, 'enfants: ouvert à l’ami');
+  x = (await am.state()).j;
+  ok(
+    x.shared.length === 1 && x.shared[0].id === 'kids-2' && x.data['kids-2'].favorites[0] === 'movie-1' && x.profiles.length === 1 && !x.others.some((p) => p.name === 'Petits') && !x.data.alex,
+    'enfants: reçu avec sa liste, sans cadenas'
+  );
+  ok((await am.post('/__api/profiles', { profiles: [{ ...x.shared[0], name: 'Minis', kids: false }] })).s === 200, 'enfants: l’ami le renomme');
+  const minis = (await au.state()).j.profiles[0];
+  ok(minis.name === 'Minis' && minis.kids && (await am.state()).j.profiles.length === 1, 'enfants: renommé pour tous, toujours enfants, toujours à audrey');
+  ok((await am.post('/__api/profiles', { profiles: [{ id: 'alex', name: 'Pirate', avatar: 'red', kids: true }] })).s === 409, 'enfants: l’ami ne modifie pas un adulte');
+  await am.post('/__api/profiles', { profiles: x.profiles, removed: ['kids-2'] });
+  ok((await au.state()).j.profiles[0]?.name === 'Minis', 'enfants: l’ami ne le supprime pas');
   o = (await A.r('/__api/access')).j;
   ok(o.spaces.length === 1 && o.spaces[0].members.some((m) => m.email === 'tom@test.example'), 'ami: membre de mon espace');
   const a3 = new U('6.6.6.7');
@@ -378,7 +395,11 @@ try {
   ok((await N.google('nina', nt)).l === '/', 'nina entre');
   x = (await N.state()).j;
   ok(x.account.askNetwork && x.account.owner && x.profiles.length === 1 && !x.account.sync, 'nina: question wifi');
-  ok(x.others.length === 0, 'nina: ne voit pas les autres espaces');
+  ok(x.others.length === 0 && x.shared.length === 0, 'nina: ne voit pas les autres espaces');
+  ok((await N.post('/__api/favorites', { profile: 'kids-2', favorites: [] })).s === 404, 'enfants: fermé aux autres espaces');
+  ok((await N.post('/__api/profiles', { profiles: [{ id: 'kids-2', name: 'Pirate', avatar: 'red', kids: true }] })).s === 409, 'enfants: non modifiable d’un autre espace');
+  await petits(false);
+  ok((await liste()).s === 404, 'enfants: refermé si la case est décochée');
   let c = await N.r('/catalog.json');
   ok(c.j.items.length === 0 && !/SECRET|Film/.test(c.t), 'catalogue vide');
   for (const p of ['//catalog.json', '/x/../catalog.json', '/catalog.json?a=1', '/catalog%2Ejson'])

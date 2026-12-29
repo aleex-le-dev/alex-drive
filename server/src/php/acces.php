@@ -78,6 +78,13 @@ function ax_space_profiles(array $state, string $space): array
   return array_keys(array_filter($state['access']['profileSpace'], function ($value) use ($space) { return $value === $space; }));
 }
 
+/** Profils Enfants de l'espace détenus par d'autres (ou par personne) : ouverts à tous ses membres, qui peuvent les modifier mais pas les supprimer. */
+function ax_shared_kids(array $state, string $space, array $mine): array
+{
+  $ids = array_map('strval', array_diff(ax_space_profiles($state, $space), $mine));
+  return array_values(array_filter($state['profiles'], function ($profile) use ($ids) { return !empty($profile['kids']) && in_array($profile['id'], $ids, true); }));
+}
+
 /** Reste-t-il une place ? Un lien pas encore utilisé garde la sienne : l'invité ne doit pas trouver l'espace plein. */
 function ax_has_room(array $state, string $space): bool
 {
@@ -169,7 +176,7 @@ function ax_context(array $cfg, array $state): ?array
   if ($account === null || $account['epoch'] !== $session['epoch'] || !isset($access['spaces'][$account['space']])) return null;
   $space = $access['spaces'][$account['space']];
   return ['id' => (string)$session['id'], 'admin' => $session['id'] === 'admin', 'owner' => $space['owner'] === $session['id'], 'space' => $account['space'],
-    'profiles' => $account['profiles'], 'full' => $space['catalog'] === 'all', 'name' => $account['name'], 'email' => $account['email']];
+    'profiles' => $account['profiles'], 'open' => array_merge($account['profiles'], array_column(ax_shared_kids($state, $account['space'], $account['profiles']), 'id')), 'full' => $space['catalog'] === 'all', 'name' => $account['name'], 'email' => $account['email']];
 }
 
 // ───────────── Réseau du foyer ─────────────
@@ -448,22 +455,25 @@ function ax_join(array $cfg, bool $https): void
 
 // ───────────── Ce que chacun reçoit ─────────────
 
-/** Profils et reprises du seul compte connecté ; des autres profils de l'espace, seulement le nom et l'image. */
+/** Profils et reprises du compte connecté et des profils Enfants de l'espace ; des autres profils, seulement le nom et l'image. */
 function ax_public_state(array $cfg, array $state, array $me): array
 {
   $here = ax_space_here($cfg, $state);
   $requests = array_filter($state['access']['requests'], function ($request) use ($me) {
     return empty($request['refused']) && $request['at'] + AX_REQUEST_TTL >= time() && ($me['admin'] || ($me['owner'] && $request['space'] === $me['space']));
   });
+  $shared = ax_shared_kids($state, $me['space'], $me['profiles']);
+  $open = array_merge($me['profiles'], array_column($shared, 'id'));
   $others = [];
-  foreach (array_diff(ax_space_profiles($state, $me['space']), $me['profiles']) as $id) {
+  foreach (array_diff(ax_space_profiles($state, $me['space']), $open) as $id) {
     $profile = ax_profile($state, (string)$id);
     if ($profile !== null) $others[] = ['name' => $profile['name'], 'avatar' => $profile['avatar'], 'kids' => !empty($profile['kids'])];
   }
   return [
     'others' => $others,
+    'shared' => $shared,
     'profiles' => array_values(array_filter($state['profiles'], function ($profile) use ($me) { return in_array($profile['id'], $me['profiles'], true); })),
-    'data' => (object)array_intersect_key($state['data'], array_flip($me['profiles'])),
+    'data' => (object)array_intersect_key($state['data'], array_flip($open)),
     'account' => ['name' => $me['name'], 'email' => $me['email'], 'admin' => $me['admin'], 'owner' => $me['owner'], 'sync' => $me['full'],
       'canAdd' => ax_has_room($state, $me['space']),
       'askNetwork' => $me['owner'] && $me['space'] !== 'main' && !$state['access']['spaces'][$me['space']]['nets'] && $here === null,
@@ -512,7 +522,7 @@ function ax_fail(string $message, int $status = 400): void
 }
 
 /**
- * Enregistre les profils du compte. Ceux des autres ne sont jamais lus ni touchés, même si la requête les cite.
+ * Enregistre les profils du compte et les profils Enfants de l'espace. Ceux des autres ne sont jamais touchés, même si la requête les cite.
  * Seuls les profils cités dans $removed sont supprimés : un appareil resté ouvert peut ignorer un profil ajouté ailleurs.
  */
 function ax_save_profiles(array $me, $input, $removed): void
@@ -524,6 +534,7 @@ function ax_save_profiles(array $me, $input, $removed): void
   ax_update(function (array $state) use ($me, $profiles, $removed, &$error): array {
     $before = $state;
     $wanted = array_column($profiles, null, 'id');
+    $shared = array_column(ax_shared_kids($state, $me['space'], $me['profiles']), 'id');
     foreach (array_diff(array_intersect($me['profiles'], $removed), array_keys($wanted)) as $id) {
       if ($id === $state['access']['adminProfile']) {
         $error = 'Ce profil ne peut pas être supprimé.';
@@ -533,7 +544,8 @@ function ax_save_profiles(array $me, $input, $removed): void
     }
     foreach ($wanted as $id => $profile) {
       $id = (string)$id;
-      if (!in_array($id, $me['profiles'], true)) {
+      if (in_array($id, $shared, true)) $profile['kids'] = true; // décocher la case le fermerait à tous sauf à son compte
+      elseif (!in_array($id, $me['profiles'], true)) {
         if (ax_profile($state, $id) !== null || !ax_has_room($state, $me['space'])) {
           $error = 'Impossible d’ajouter ce profil (5 au maximum par espace, invitations en attente comprises).';
           return $before;

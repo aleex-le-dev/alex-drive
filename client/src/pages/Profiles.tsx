@@ -10,6 +10,8 @@ import { AVATARS, deleteAvatar, listAvatars, MAX_PROFILES, newProfileId, uploadA
 
 interface Props {
   profiles: Profile[];
+  /** Profils Enfants des autres personnes de l'espace : ouverts et modifiables, mais pas supprimables ici. */
+  shared: Profile[];
   /** Profils des autres personnes de l'espace : visibles mais fermés. */
   others: OtherProfile[];
   startManaging?: boolean;
@@ -17,6 +19,7 @@ interface Props {
   canAdd: boolean;
   onSelect: (profileId: string) => void;
   onChange: (profiles: Profile[], removed: string[]) => Promise<void>;
+  onSharedChange: (profile: Profile) => Promise<void>;
   onAvatarRemoved: (avatar: string) => void;
 }
 
@@ -25,9 +28,10 @@ type Editing = { mode: 'new' } | { mode: 'edit'; profile: Profile } | null;
 const OUTLINE_BUTTON =
   'border border-neutral-500 px-6 py-2 text-sm uppercase tracking-[0.2em] text-neutral-400 transition hover:border-white hover:text-white md:text-base';
 
-export function Profiles({ profiles, others, startManaging = false, canAdd, onSelect, onChange, onAvatarRemoved }: Props) {
+export function Profiles({ profiles, shared, others, startManaging = false, canAdd, onSelect, onChange, onSharedChange, onAvatarRemoved }: Props) {
   const [managing, setManaging] = useState(startManaging);
   const [editing, setEditing] = useState<Editing>(null);
+  const editingShared = editing?.mode === 'edit' && shared.includes(editing.profile);
 
   return (
     <div className="flex min-h-screen flex-col bg-ap-bg">
@@ -39,12 +43,12 @@ export function Profiles({ profiles, others, startManaging = false, canAdd, onSe
           <ProfileEditor
             key="editor"
             editing={editing}
-            canDelete={editing.mode === 'edit' && profiles.length > 1}
+            canDelete={editing.mode === 'edit' && !editingShared && profiles.length > 1}
+            kidsLocked={editingShared}
             onCancel={() => setEditing(null)}
             onSave={async (profile) => {
-              const next =
-                editing.mode === 'new' ? [...profiles, profile] : profiles.map((item) => (item.id === profile.id ? profile : item));
-              await onChange(next, []);
+              if (editingShared) await onSharedChange(profile);
+              else await onChange(editing.mode === 'new' ? [...profiles, profile] : profiles.map((item) => (item.id === profile.id ? profile : item)), []);
               setEditing(null);
             }}
             onAvatarRemoved={onAvatarRemoved}
@@ -67,7 +71,7 @@ export function Profiles({ profiles, others, startManaging = false, canAdd, onSe
           >
             <h1 className="text-center text-4xl font-medium text-white md:text-6xl">{managing ? 'Gérer les profils' : 'Qui est-ce ?'}</h1>
             <div className="mt-10 flex flex-wrap justify-center gap-5 md:gap-8">
-              {profiles.map((profile, index) => (
+              {[...profiles, ...shared].map((profile, index) => (
                 <button
                   key={profile.id}
                   type="button"
@@ -136,6 +140,8 @@ export function Profiles({ profiles, others, startManaging = false, canAdd, onSe
 interface EditorProps {
   editing: Exclude<Editing, null>;
   canDelete: boolean;
+  /** Profil Enfants d'un autre compte : la case reste cochée. */
+  kidsLocked: boolean;
   onCancel: () => void;
   onSave: (profile: Profile) => Promise<void>;
   onDelete: (profile: Profile) => Promise<void>;
@@ -168,7 +174,7 @@ function AvatarChoice({
   );
 }
 
-function ProfileEditor({ editing, canDelete, onCancel, onSave, onDelete, onAvatarRemoved }: EditorProps) {
+function ProfileEditor({ editing, canDelete, kidsLocked, onCancel, onSave, onDelete, onAvatarRemoved }: EditorProps) {
   const initial = editing.mode === 'edit' ? editing.profile : null;
   const [name, setName] = useState(initial?.name ?? '');
   const [avatar, setAvatar] = useState<string>(initial?.avatar ?? 'blue');
@@ -285,6 +291,7 @@ function ProfileEditor({ editing, canDelete, onCancel, onSave, onDelete, onAvata
               <input
                 type="checkbox"
                 checked={kids}
+                disabled={kidsLocked}
                 onChange={(event) => setKids(event.target.checked)}
                 className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer accent-ap-red"
               />

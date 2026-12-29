@@ -413,7 +413,7 @@ if (strpos($path, '/__api/') === 0) {
   }
 
   $profileId = (string)($body['profile'] ?? '');
-  if (!in_array($profileId, $me['profiles'], true)) {
+  if (!in_array($profileId, $me['open'], true)) {
     http_response_code(404);
     echo '{"error":"Profil inconnu"}';
     exit;

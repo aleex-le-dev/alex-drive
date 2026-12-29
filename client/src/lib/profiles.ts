@@ -26,6 +26,8 @@ interface RemoteState {
   profiles?: Profile[];
   /** Les autres profils du même espace : affichés, jamais ouverts. */
   others?: OtherProfile[];
+  /** Profils Enfants des autres comptes de l'espace : ouverts et modifiables par tous, supprimés par leur seul compte. */
+  shared?: Profile[];
   data?: Record<string, { favorites?: string[]; progress?: Record<string, ProgressEntry> }> | unknown[];
 }
 
@@ -33,6 +35,7 @@ let remoteState: RemoteState | null = null;
 
 export const currentAccount = (): Account | null => remoteState?.account ?? null;
 export const otherProfiles = (): OtherProfile[] => remoteState?.others ?? [];
+export const sharedProfiles = (): Profile[] => remoteState?.shared ?? [];
 
 /** Déconnexion d'un appareil partagé : le suivant ne doit pas retrouver les noms des profils. */
 export function forgetProfiles(): void {
@@ -136,6 +139,11 @@ export async function saveProfiles(list: Profile[], removed: string[] = []): Pro
   if (REMOTE) await post('/__api/profiles', { profiles: list, removed });
   writeLocalProfiles(list);
   for (const id of removed) clearProfileData(id);
+}
+
+/** Profil Enfants d'un autre compte : envoyé seul, le serveur ne touche pas aux profils non cités. */
+export async function saveSharedProfile(profile: Profile): Promise<void> {
+  await post('/__api/profiles', { profiles: [profile] });
 }
 
 export function activateProfile(profileId: string): void {

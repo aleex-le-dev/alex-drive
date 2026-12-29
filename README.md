@@ -39,7 +39,7 @@
 ## ✦ L'expérience
 
 - **Qui est-ce ?** : écran de profils, connexion Google sur invitation, **profil enfant** (animation et films familiaux uniquement)
-- **Comptes Google** (facultatif) : un espace par foyer, sur invitation ; chacun ne voit que son profil. Activé par `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` et `ADMIN_EMAIL` dans `.env` (`server/src/php/acces.php`)
+- **Comptes Google** (facultatif) : un espace par foyer, sur invitation ; chacun n'ouvre que son profil et les profils enfant de l'espace. Activé par `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` et `ADMIN_EMAIL` dans `.env` (`server/src/php/acces.php`)
 - **Bannière plein écran** qui défile toute seule, rangées horizontales fluides (souris, tactile, pavé tactile)
 - **Catégories = tes dossiers** : ton rangement sur le disque devient le catalogue, sagas rangées dans l'ordre, séries détectées via TMDB
 - **Fiches complètes** : affiches HD (WebP), synopsis, casting cliquable, bandes-annonces sans interface YouTube, épisodes par saison
