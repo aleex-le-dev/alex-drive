@@ -7,7 +7,7 @@ import { lockScroll } from '../lib/scrollLock';
 import { groupSagas, itemProgress, progressRatio, resumeFileId } from '../lib/catalog';
 import { episodeLabel, formatRating, formatSize, itemMeta, seasonCount } from '../lib/format';
 import type { ProgressEntry } from '../lib/storage';
-import { CopyLink, DownloadLink } from './DownloadLink';
+import { DownloadButton } from './DownloadLink';
 import { SmoothImg } from './SmoothImg';
 import { TrailerFullscreen } from './TrailerFullscreen';
 import { TrailerPlayer } from './TrailerPlayer';
@@ -273,20 +273,7 @@ export function DetailModal({
                     {resuming ? 'Reprendre' : 'Lecture'}
                     {item.type === 'tv' && resumeFile && <span className="text-sm font-normal">{episodeLabel(resumeFile)}</span>}
                   </button>
-                  {resumeFile && (
-                    <>
-                      <DownloadLink
-                        file={resumeFile}
-                        label="Télécharger"
-                        className="inline-flex items-center gap-2 rounded bg-neutral-500/60 px-5 py-2 text-base font-semibold text-white backdrop-blur transition hover:bg-neutral-500/40"
-                      />
-                      <CopyLink
-                        file={resumeFile}
-                        label="Copier le lien"
-                        className="inline-flex items-center gap-2 rounded bg-neutral-500/60 px-5 py-2 text-base font-semibold text-white backdrop-blur transition hover:bg-neutral-500/40"
-                      />
-                    </>
-                  )}
+                  {resumeFile && <DownloadButton file={resumeFile} variant="full" />}
                   <button
                     type="button"
                     aria-label={isFavorite ? 'Retirer de Ma liste' : 'Ajouter à Ma liste'}
@@ -505,14 +492,7 @@ export function DetailModal({
                         <span className="mt-2 line-clamp-3 block text-sm leading-relaxed text-neutral-400 md:hidden">{meta?.overview || file.name}</span>
                       )}
                     </button>
-                    <DownloadLink
-                      file={file}
-                      className="hidden h-10 w-10 shrink-0 place-items-center rounded-full text-neutral-400 transition hover:bg-white/10 hover:text-white md:grid"
-                    />
-                    <CopyLink
-                      file={file}
-                      className="hidden h-10 w-10 shrink-0 place-items-center rounded-full text-neutral-400 transition hover:bg-white/10 hover:text-white md:grid"
-                    />
+                    <DownloadButton file={file} variant="icon" className="max-md:hidden" />
                   </li>
                 );
               })}
@@ -535,14 +515,7 @@ export function DetailModal({
                     <span className="min-w-0 flex-1 truncate text-neutral-200">{file.name}</span>
                     <span className="shrink-0 text-neutral-400">{formatSize(file.size)}</span>
                   </button>
-                  <DownloadLink
-                    file={file}
-                    className="grid h-11 w-11 shrink-0 place-items-center rounded bg-white/5 text-neutral-300 transition hover:bg-white/10 hover:text-white"
-                  />
-                  <CopyLink
-                    file={file}
-                    className="grid h-11 w-11 shrink-0 place-items-center rounded bg-white/5 text-neutral-300 transition hover:bg-white/10 hover:text-white"
-                  />
+                  <DownloadButton file={file} variant="icon" />
                 </li>
               ))}
             </ul>

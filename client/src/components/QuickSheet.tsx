@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { motion, useDragControls } from 'framer-motion';
-import { Check, Clapperboard, Download, Play, Plus, Star, X } from 'lucide-react';
+import { Check, Clapperboard, Play, Plus, Star, X } from 'lucide-react';
 import type { MediaItem } from '../types';
-import { artUrl, downloadUrl } from '../lib/api';
-import { formatRating, formatSize, isUhd, itemMeta } from '../lib/format';
+import { artUrl } from '../lib/api';
+import { formatRating, isUhd, itemMeta } from '../lib/format';
 import { getProgressMap } from '../lib/storage';
 import { lockScroll } from '../lib/scrollLock';
-import { CopyLink, DownloadLink } from './DownloadLink';
+import { DownloadButton } from './DownloadLink';
 import { SmoothImg } from './SmoothImg';
 import { TrailerFullscreen } from './TrailerFullscreen';
 
@@ -44,7 +44,6 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
   const [season, setSeason] = useState(startSeason);
   const episodes = item.files.filter((file) => (file.season ?? 0) === season);
   const [trailerOpen, setTrailerOpen] = useState(false);
-  const download = item.type === 'movie' && item.files[0] ? downloadUrl(item.files[0]) : null;
   const sagaOthers = saga.filter((other) => other.id !== item.id);
   const openTrailer = (): void => {
     setTrailerOpen(true);
@@ -159,29 +158,7 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                 Bande-annonce
               </button>
             )}
-            {download && (
-              <a
-                href={download}
-                download={item.files[0]?.name}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Télécharger"
-                className="flex flex-col items-center gap-1 px-1 text-[11px] text-neutral-300"
-              >
-                <span className="grid h-10 w-10 place-items-center rounded-full ring-1 ring-white/30">
-                  <Download className="h-5 w-5 text-white" />
-                </span>
-                {formatSize(item.files[0].size)}
-              </a>
-            )}
-            {download && (
-              <CopyLink
-                file={item.files[0]}
-                label="Copier le lien"
-                className="flex flex-col items-center gap-1 px-1 text-[11px] text-neutral-300"
-                iconClassName="grid h-10 w-10 place-items-center rounded-full text-white ring-1 ring-white/30"
-              />
-            )}
+            {item.type === 'movie' && item.files[0] && <DownloadButton file={item.files[0]} variant="caption" />}
           </div>
 
           {/* Séries : saisons et épisodes directement dans l'aperçu (on fait défiler). */}
@@ -235,10 +212,7 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                           {meta?.runtime ? <span className="block text-xs text-neutral-400">{meta.runtime} min</span> : null}
                         </span>
                       </button>
-                      <div className="shrink-0">
-                        <DownloadLink file={file} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-300 active:bg-white/10" />
-                        <CopyLink file={file} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-300 active:bg-white/10" />
-                      </div>
+                      <DownloadButton file={file} variant="icon" />
                     </li>
                   );
                 })}

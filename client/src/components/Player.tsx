@@ -21,7 +21,7 @@ import { lockScroll } from '../lib/scrollLock';
 import { hasNoAudio, openInVlc, supportsDolby, vlcHint } from '../lib/externalPlayer';
 import { episodeLabel, formatClock } from '../lib/format';
 import { getPrefs, getProgressMap, notifyStorage, saveProgress, setPrefs } from '../lib/storage';
-import { CopyLink, DownloadLink } from './DownloadLink';
+import { DownloadButton, DownloadLink } from './DownloadLink';
 
 interface Props {
   item: MediaItem;
@@ -495,14 +495,7 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
               </p>
             )}
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-              {file && (
-                <DownloadLink
-                  file={file}
-                  label="Télécharger"
-                  className="inline-flex items-center gap-2 rounded bg-neutral-700 px-5 py-2 font-semibold text-white hover:bg-neutral-600"
-                />
-              )}
-              {file && <CopyLink file={file} label="Copier le lien" className="inline-flex items-center gap-2 rounded bg-neutral-700 px-5 py-2 font-semibold text-white hover:bg-neutral-600" />}
+              {file && <DownloadButton file={file} variant="full" />}
               <button
                 type="button"
                 onClick={() => start(timeRef.current)}
