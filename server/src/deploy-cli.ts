@@ -144,12 +144,11 @@ const audioTracks = JSON.parse(await fs.readFile(path.join(config.dataDir, 'audi
   string,
   { status: string; relPath: string; url?: string }
 >;
-// Le port d'accès distant de la Freebox peut changer : les sons suivent l'adresse à jour des liens vidéo.
-const shareOrigins = new Map(Object.values(links).map((link) => [new URL(link.url).hostname, new URL(link.url).origin]));
+// Le nom de domaine et le port de la Freebox peuvent changer : les sons suivent l'adresse actuelle, les jetons restent les mêmes.
+const shareOrigin = freebox.shareUrl('x', 'x')?.split('/share/')[0];
 const atCurrentOrigin = (value: string): string => {
   if (!value.startsWith('http')) return value; // son encore chez l'hébergeur : /son/<id>.m4a
-  const url = new URL(value);
-  return value.replace(url.origin, shareOrigins.get(url.hostname) ?? url.origin);
+  return shareOrigin ? value.replace(new URL(value).origin, shareOrigin) : value;
 };
 const audioUrlOf = (fileId: string): string | null => {
   const track = audioTracks[fileId];
