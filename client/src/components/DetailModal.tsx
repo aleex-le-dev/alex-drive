@@ -1,32 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { motion, useDragControls } from 'framer-motion';
-import { Check, Clapperboard, Download, ImageOff, ListX, Play, Plus, Star, X } from 'lucide-react';
-import type { MediaFileDTO, MediaItem, MediaType } from '../types';
-import { api, artUrl, downloadUrl } from '../lib/api';
+import { Check, Clapperboard, ImageOff, ListX, Play, Plus, Star, X } from 'lucide-react';
+import type { MediaItem, MediaType } from '../types';
+import { api, artUrl } from '../lib/api';
 import { lockScroll } from '../lib/scrollLock';
-
-function DownloadLink({ file, label, className }: { file: MediaFileDTO; label?: string; className: string }) {
-  const href = downloadUrl(file);
-  if (!href) return null;
-  return (
-    <a
-      href={href}
-      download={file.name}
-      target={__VITRINE__ ? '_blank' : undefined}
-      rel="noopener noreferrer"
-      title={`Télécharger ${file.name}`}
-      aria-label={`Télécharger ${file.name}`}
-      onClick={(event) => event.stopPropagation()}
-      className={className}
-    >
-      <Download className="h-5 w-5" />
-      {label}
-    </a>
-  );
-}
 import { groupSagas, itemProgress, progressRatio, resumeFileId } from '../lib/catalog';
 import { episodeLabel, formatRating, formatSize, itemMeta, seasonCount } from '../lib/format';
 import type { ProgressEntry } from '../lib/storage';
+import { DownloadLink } from './DownloadLink';
 import { SmoothImg } from './SmoothImg';
 import { TrailerFullscreen } from './TrailerFullscreen';
 import { TrailerPlayer } from './TrailerPlayer';

@@ -21,6 +21,7 @@ import { lockScroll } from '../lib/scrollLock';
 import { hasNoAudio, openInVlc, supportsDolby, vlcHint } from '../lib/externalPlayer';
 import { episodeLabel, formatClock } from '../lib/format';
 import { getPrefs, getProgressMap, notifyStorage, saveProgress, setPrefs } from '../lib/storage';
+import { DownloadLink } from './DownloadLink';
 
 interface Props {
   item: MediaItem;
@@ -488,7 +489,19 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
         <div className="absolute inset-0 grid place-items-center bg-black/80 p-6">
           <div className="max-w-md text-center">
             <p className="text-lg text-white">{error}</p>
-            <div className="mt-6 flex justify-center gap-3">
+            {src && (
+              <p className="mt-3 text-sm text-neutral-300">
+                Vous pouvez aussi télécharger la vidéo, puis l’ouvrir avec VLC (application gratuite), même sans réseau.
+              </p>
+            )}
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              {file && (
+                <DownloadLink
+                  file={file}
+                  label="Télécharger"
+                  className="inline-flex items-center gap-2 rounded bg-neutral-700 px-5 py-2 font-semibold text-white hover:bg-neutral-600"
+                />
+              )}
               <button
                 type="button"
                 onClick={() => start(timeRef.current)}
@@ -524,6 +537,7 @@ export function Player({ item, fileId, onClose, onChangeFile, saga = [], onPlayI
             <p className="truncate font-display text-2xl leading-none text-white md:text-3xl">{item.title}</p>
             {subtitle && <p className="truncate text-sm text-neutral-300">{subtitle}</p>}
           </div>
+          {file && <DownloadLink file={file} className="ml-auto shrink-0 rounded-full p-3 transition hover:bg-white/10" />}
         </div>
 
         <div className="pointer-events-auto absolute inset-x-0 bottom-0 bg-linear-to-t from-black/90 via-black/50 to-transparent px-[max(1rem,env(safe-area-inset-left))] pb-[max(1rem,env(safe-area-inset-bottom))] pt-20 md:px-8">

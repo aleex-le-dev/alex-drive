@@ -47,7 +47,7 @@
 - **Lecteur** : épisode suivant avec décompte, panneau Épisodes / Saga, plein écran paysage sur mobile
 - **Son partout** : les pistes Dolby (AC3 / E-AC3) sont converties en AAC stéréo par le site lui-même ; VLC reste proposé pour le Dolby 5.1
 - **Mobile** : barre d'onglets en bas, aperçu complet à glisser (lecture, bande-annonce, épisodes, saga)
-- **Lecture et téléchargement** servis directement par la Freebox, PC éteint
+- **Lecture et téléchargement** servis directement par la Freebox, PC éteint ; une vidéo téléchargée se regarde sans réseau, dans VLC
 - **Synchro et son depuis le site** : automatiques à l'ouverture, ou bouton dans Synchronisation (sans PC)
 
 ## ✦ Comment ça marche

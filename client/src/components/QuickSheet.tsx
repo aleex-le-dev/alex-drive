@@ -3,9 +3,10 @@ import { motion, useDragControls } from 'framer-motion';
 import { Check, Clapperboard, Download, Play, Plus, Star, X } from 'lucide-react';
 import type { MediaItem } from '../types';
 import { artUrl, downloadUrl } from '../lib/api';
-import { formatRating, isUhd, itemMeta } from '../lib/format';
+import { formatRating, formatSize, isUhd, itemMeta } from '../lib/format';
 import { getProgressMap } from '../lib/storage';
 import { lockScroll } from '../lib/scrollLock';
+import { DownloadLink } from './DownloadLink';
 import { SmoothImg } from './SmoothImg';
 import { TrailerFullscreen } from './TrailerFullscreen';
 
@@ -170,7 +171,7 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                 <span className="grid h-10 w-10 place-items-center rounded-full ring-1 ring-white/30">
                   <Download className="h-5 w-5 text-white" />
                 </span>
-                Télécharger
+                {formatSize(item.files[0].size)}
               </a>
             )}
           </div>
@@ -207,8 +208,8 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                   const entry = progressMap[file.id];
                   const ratio = entry && entry.duration > 0 ? Math.min(1, entry.position / entry.duration) : 0;
                   return (
-                    <li key={file.id}>
-                      <button type="button" onClick={() => onPlay(item, file.id)} className="flex w-full items-center gap-3 text-left active:opacity-70">
+                    <li key={file.id} className="flex items-center gap-2">
+                      <button type="button" onClick={() => onPlay(item, file.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
                         <span className="relative aspect-video w-32 shrink-0 overflow-hidden rounded-md bg-neutral-800">
                           {still && <SmoothImg src={still} alt="" loading="lazy" className="h-full w-full object-cover" />}
                           <span className="absolute inset-0 grid place-items-center bg-black/25">
@@ -226,6 +227,7 @@ export function QuickSheet({ item, isFavorite, progress, onPlay, onToggleFavorit
                           {meta?.runtime ? <span className="block text-xs text-neutral-400">{meta.runtime} min</span> : null}
                         </span>
                       </button>
+                      <DownloadLink file={file} className="grid h-11 w-11 shrink-0 place-items-center rounded-full text-neutral-300 active:bg-white/10" />
                     </li>
                   );
                 })}
